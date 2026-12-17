@@ -1,0 +1,18 @@
+{{define "source"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Source code · Beacon</title>
+<link rel="stylesheet" href="/static/beacon.css">
+</head>
+<body>
+<header class="fleet-header">{{template "brand"}}<nav><a href="/fleet">Fleet</a></nav></header>
+<main id="main">
+<h1>Beacon source code</h1>
+<p>Beacon is free software licensed under the GNU Affero General Public License, version 3 only.</p>
+<p><a href="{{sourceURL}}" rel="noreferrer">Get the corresponding source for this build</a></p>
+<p>The source includes build instructions, the license and third-party notices.</p>
+</main>
+</body>
+</html>{{end}}

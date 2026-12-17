@@ -1,0 +1,24 @@
+{{define "error-page"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Code}} {{.Title}} — Beacon manager</title>
+<link rel="stylesheet" href="/static/beacon.css">
+</head>
+<body class="fleet admin">
+{{template "skiplink" .}}
+{{template "admin-header" .}}
+<nav class="admin-tabs" aria-label="Administration">
+<a href="/nodes{{if .Org}}?org={{.Org}}{{end}}">Nodes</a>
+<a href="/networks{{if .Org}}?org={{.Org}}{{end}}">Networks</a>
+<a href="/probes{{if .Org}}?org={{.Org}}{{end}}">Active Probes</a>
+</nav>
+<main id="main" tabindex="-1">
+<h1>{{.Code}} — {{.Title}}</h1>
+<p role="alert">{{.Message}}</p>
+<p><a href="/nodes{{if .Org}}?org={{.Org}}{{end}}">Back to nodes</a></p>
+</main>
+{{template "footer" .}}
+</body>
+</html>{{end}}

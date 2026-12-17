@@ -1,0 +1,36 @@
+{
+  "templates": [
+    {"id": "access", "firmware": "4.1.7.3"}
+  ],
+  "sites": [
+    {
+      "id": "demo",
+      "org": "synthetic",
+      "name": "Lab",
+      "devices": [
+        {
+          "target_id": "lab-edge",
+          "ip": "192.0.2.79",
+          "protocol": "c1200-xml",
+          "serial": "PVN000000000",
+          "model": "C1200-48P-4G",
+          "template": "access",
+          "expected_name": "switch-lab"
+        },
+        {
+          "target_id": "pending",
+          "protocol": "direct",
+          "serial": "PVN000000001",
+          "model": "CBS350-8P-2G"
+        },
+        {
+          "target_id": "closet",
+          "ip": "192.0.2.80",
+          "protocol": "snmpv2c",
+          "serial": "PVN000000002",
+          "model": "CBS250-24T-4G"
+        }
+      ]
+    }
+  ]
+}

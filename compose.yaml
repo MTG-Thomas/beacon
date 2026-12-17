@@ -1,0 +1,49 @@
+# Local lab only. See docs/compose.md to create fresh keys and a TLS certificate.
+services:
+  postgres:
+    image: postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+    network_mode: none
+    command: ["postgres", "-c", "listen_addresses="]
+    env_file: .beacon-local/postgres.env
+    environment:
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256
+    volumes:
+      - data:/var/lib/postgresql/data
+      - socket:/var/run/postgresql
+      - ./deploy/standalone/init.sql:/docker-entrypoint-initdb.d/01-beacon.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "/var/run/postgresql", "-U", "beacon", "-d", "beacon"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  manager:
+    build: ./manager
+    user: "${BEACON_LOCAL_UID:?use --env-file .beacon-local/compose.env}:65532"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "on-failure:3"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "127.0.0.1:${BEACON_LOCAL_PORT:-18443}:8443"
+    command:
+      - --require-jwt-keys
+      - --addr=127.0.0.1:8080
+      - --tls-addr=:8443
+      - --tls-cert=/run/tls/server.pem
+      - --tls-key=/run/tls/server.key
+    env_file: .beacon-local/manager.env
+    environment:
+      BEACON_PG_DSN: host=/var/run/postgresql user=beacon dbname=beacon sslmode=disable
+      BEACON_FLEET_CONFIG: /run/beacon/sites.json
+    volumes:
+      - socket:/var/run/postgresql:ro
+      - ./.beacon-local/tls:/run/tls:ro
+      - ./deploy/fleet/sites.example.json:/run/beacon/sites.json:ro
+
+volumes:
+  data:
+  socket:

@@ -1,0 +1,25 @@
+{{define "skiplink"}}<a class="skip-link" href="#main">Skip to main content</a>{{end}}
+{{define "brand"}}<strong class="fleet-brand">
+<svg width="34" height="34" viewBox="0 0 64 64" aria-hidden="true">
+<g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+<circle cx="32" cy="28" r="5" fill="currentColor" stroke="none"/>
+<path d="M20 28a12 12 0 0 1 24 0"/><path d="M13 28a19 19 0 0 1 38 0" opacity=".68"/>
+<path d="M6 28a26 26 0 0 1 52 0" opacity=".4"/>
+</g>
+<path d="M28 38h8l3 18H25zM22 56h20v3H22z" fill="currentColor"/>
+</svg>Beacon</strong>{{end}}
+{{define "admin-header"}}
+<header class="fleet-header">
+{{template "brand"}}
+<nav aria-label="Primary">
+<a href="/fleet{{if .Org}}?org={{.Org}}{{end}}">Fleet</a>
+<a href="/nodes{{if .Org}}?org={{.Org}}{{end}}" aria-current="location">Administration</a>
+</nav>
+<span class="read-only" role="status">Read only</span>
+</header>
+{{end}}
+{{define "footer"}}<footer class="site-footer">
+<span>Beacon manager</span>
+<span><a href="/fleet/source">Source code</a> · AGPL-3.0-only</span>
+<span>Manager health · <a href="/healthz">/healthz</a></span>
+</footer>{{end}}

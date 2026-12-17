@@ -1,0 +1,193 @@
+{{define "faceplate"}}{{if .Physical.Rows}}
+{{$panel := .Faceplate}}
+<section class="faceplate" aria-label="Port map">
+<div class="fp-toolbar">
+<h2>{{if eq .Status "stale"}}Last known port map{{else}}Port map{{end}}</h2>
+<div class="fp-modes" role="group" aria-label="Show ports by">
+<input type="radio" name="port-mode" id="fp-link" checked><label for="fp-link">Link</label>
+<input type="radio" name="port-mode" id="fp-power"><label for="fp-power">PoE</label>
+</div>
+</div>
+<div class="fp-board">
+<div class="fp-key">
+<strong>{{len .Physical.Rows}} physical ports</strong>
+<span class="fp-links">
+<span class="fp-up">{{.Physical.Up}} up</span>
+<span class="fp-down">{{.Physical.Down}} down</span>
+<span class="fp-unknown">{{.Physical.Unknown}} unknown</span>
+</span>
+<span class="fp-power">
+{{if $panel.Measured}}
+<span class="fp-draw">{{$panel.Powered}} drawing power</span>
+<span>{{$panel.Draw}} · {{$panel.Measured}} of {{len .Physical.Rows}} measured</span>
+{{else}}No measured draw available{{end}}
+</span>
+</div>
+<div class="fp-ports{{if $panel.Paired}} fp-paired{{end}}" role="group" aria-label="Select a physical port">
+{{range $i, $_ := .Physical.Rows}}
+{{$media := ""}}{{if $panel.Paired}}{{if ge $i 48}}{{$media = " · SFP"}}{{else}}{{$media = " · Copper"}}{{end}}{{end}}
+{{$draw := .Draw}}
+<input type="radio" name="physical-port" id="jack-{{$i}}"{{if not $i}} checked{{end}} aria-label="{{.Name}}{{$media}}" aria-describedby="jack-facts-{{$i}}">
+<label for="jack-{{$i}}" class="fp-jack {{if eq .Status "up"}}fp-up{{else if eq .Status "down"}}fp-down{{else}}fp-unknown{{end}} {{if .DrawingPower}}fp-draw{{else if and .Details.PoE .Details.PoE.PowerMW}}fp-zero{{else}}fp-unmeasured{{end}}{{if and $panel.Paired (ge $i 48)}} fp-sfp{{end}}"
+       title="{{.Name}}{{$media}} · {{or .Status "unknown"}} · PoE draw {{$draw}}">
+<span>{{if $panel.Paired}}{{slice .Name 2}}{{else}}{{.Name}}{{end}}</span>
+<i aria-hidden="true"></i>
+</label>
+<dl class="fp-readout" id="jack-facts-{{$i}}">
+<div><dt>{{.Name}}{{$media}}</dt><dd>{{template "port-state" .Status}}</dd></div>
+<div><dt>Link speed</dt><dd>{{.Speed}}</dd></div>
+<div><dt>PoE draw</dt><dd>{{$draw}}</dd></div>
+<div><dt>Negotiation</dt><dd>{{with .Details.PoE}}{{template "poe-negotiation" .NegotiationOwner}}{{else}}Unknown{{end}}</dd></div>
+<div><dt>Interface</dt><dd><a href="#physical-detail-{{$i}}">Inspect {{.Name}}</a></dd></div>
+</dl>
+{{end}}
+</div>
+</div>
+</section>
+{{end}}{{end}}
+
+{{define "fleet-ports"}}
+<section>
+<h2>{{if .Routed.Rows}}Interfaces{{else}}Ports{{end}}{{if .Legacy}} <span class="subtle">· {{len .Legacy}} reported</span>{{end}}{{if and .Ports (eq .Status "stale")}} <span class="subtle">· Last known state</span>{{end}}</h2>
+{{if .Ports}}
+{{if or .Routed.Rows (and .Physical.Rows .Aggregates.Rows)}}
+<p class="fleet-counts">
+{{with .Physical.Rows}}<a href="#physical-ports">{{len .}} physical</a>{{end}}
+{{with .Aggregates.Rows}}<a href="#lag-ports">{{len .}} LAG{{if ne (len .) 1}}s{{end}}</a>{{end}}
+{{with .Routed.Rows}}<a href="#routed-vlans">{{len .}} routed VLAN{{if ne (len .) 1}}s{{end}}</a>{{end}}
+</p>
+{{end}}
+{{if .ExplainCBDDefaults}}<p class="config-note">CBD shows unknown LAG links as down and missing error and discard counts as zero. Beacon marks these readings unknown.</p>{{end}}
+{{if .Physical.Rows}}<section id="physical-ports" tabindex="-1">{{template "port-group" .Physical}}</section>{{end}}
+{{if .Aggregates.Rows}}<section id="lag-ports" tabindex="-1">{{template "port-group" .Aggregates}}</section>{{end}}
+{{if .Routed.Rows}}
+<section id="routed-vlans" tabindex="-1">
+{{template "port-heading" .Routed}}
+<table aria-label="{{.Routed.Title}}">
+<thead><tr><th scope="col">Interface</th><th scope="col">VLAN ID</th><th scope="col">Admin</th><th scope="col">Link</th></tr></thead>
+<tbody>
+{{range .Routed.Rows}}
+<tr><th scope="row" class="mono">{{.Name}}</th><td>{{.Details.VLANID}}</td><td>{{or .Details.Admin "Unknown"}}</td><td>{{template "port-state" .Status}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+{{end}}
+{{if .Legacy}}
+<p class="config-note">Reported status only.{{if eq .Protocol "c1200-xml"}} Earlier observations may reflect administrative settings even when the link is down.{{end}}</p>
+<ul class="fleet-ports">
+{{range .Legacy}}<li><b class="mono">{{.Name}}</b>{{template "port-state" .Status}}</li>{{end}}
+</ul>
+{{end}}
+{{else}}<p class="config-note">No port observations available.</p>{{end}}
+</section>
+{{end}}
+
+{{define "port-state"}}<span class="state {{if eq . "up"}}up{{else if eq . "down"}}down{{else}}subtle{{end}}">{{if eq . "up"}}Up{{else if eq . "down"}}Down{{else}}Unknown{{end}}</span>{{end}}
+
+{{define "port-speed"}}{{with .}}{{.}} Mbps{{else}}Unknown{{end}}{{end}}
+{{define "port-power"}}{{with .}}{{.}} mW{{else}}Unknown{{end}}{{end}}
+
+{{define "poe-summary"}}
+{{- if not .}}Unknown
+{{- else if .State}}{{.State}}
+{{- else if .PowerMW}}{{template "port-power" .PowerMW}} drawn
+{{- else if .AllocatedMW}}{{template "port-power" .AllocatedMW}} allocated
+{{- else}}Unknown{{end -}}
+{{end}}
+
+{{define "poe-negotiation"}}
+{{- if eq . "none"}}None
+{{- else if eq . "cdp"}}CDP
+{{- else if eq . "lldp"}}LLDP
+{{- else if eq . "cdp_expired"}}CDP (expired)
+{{- else if eq . "lldp_expired"}}LLDP (expired)
+{{- else}}Unknown{{end -}}
+{{end}}
+
+{{define "port-heading"}}
+<div class="fleet-heading port-heading">
+<h3>{{.Title}} <span class="subtle">· {{len .Rows}}</span></h3>
+<p class="fleet-counts"><span class="state up">{{.Up}} up</span><span class="state down">{{.Down}} down</span><span class="state">{{.Unknown}} unknown</span></p>
+</div>
+{{end}}
+
+{{define "port-group"}}
+{{template "port-heading" .}}
+{{range $i, $port := .Rows}}
+<details class="port">
+<summary>
+<b class="mono">{{.Name}}</b>
+{{template "port-state" .Status}}
+<span><span class="subtle">Speed</span> {{template "port-speed" .Details.SpeedMbps}}</span>
+{{if .Details.LAGID}}
+<span><span class="subtle">Local ID</span> {{.Details.LAGID}}</span>
+<span><span class="subtle">ifIndex</span> {{.Details.IfIndex}}</span>
+{{else}}
+<span><span class="subtle">VLAN</span> {{or .Details.Mode "Unknown"}}</span>
+<span><span class="subtle">PVID</span> {{or .Details.PVID "Unknown"}}</span>
+{{end}}
+{{if eq .Details.Kind "lag"}}
+<span>{{with .Members}}<span class="subtle">Members</span> {{.}}{{else}}No reported members{{end}}</span>
+{{else}}
+<span><span class="subtle">PoE</span> {{template "poe-summary" .Details.PoE}}</span>
+{{end}}
+</summary>
+<div class="port-data"{{if eq .Details.Kind "physical"}} id="physical-detail-{{$i}}" tabindex="-1"{{end}}>
+<div>
+<h4>Interface <span class="mono subtle">ifIndex {{.Details.IfIndex}}</span></h4>
+<dl>
+<div><dt>Link</dt><dd>{{template "port-state" .Status}}</dd></div>
+<div><dt>Admin</dt><dd>{{or .Details.Admin "Unknown"}}</dd></div>
+<div><dt>Actual speed</dt><dd>{{template "port-speed" .Details.SpeedMbps}}</dd></div>
+<div><dt>Actual duplex</dt><dd>{{or .Details.Duplex "Unknown"}}</dd></div>
+<div><dt>Configured speed</dt><dd>{{template "port-speed" .Details.ConfiguredSpeedMbps}}</dd></div>
+<div><dt>Configured duplex</dt><dd>{{or .Details.ConfiguredDuplex "Unknown"}}</dd></div>
+<div><dt>Auto-negotiation</dt><dd>{{.AutoNegotiation}}</dd></div>
+{{if eq .Details.Kind "physical"}}<div><dt>LAG</dt><dd>{{or .Details.LAG "Unknown"}}</dd></div>{{end}}
+</dl>
+</div>
+<div>
+<h4>VLAN membership</h4>
+<dl>
+<div><dt>Mode</dt><dd>{{or .Details.Mode "Unknown"}}</dd></div>
+<div><dt>PVID</dt><dd>{{or .Details.PVID "Unknown"}}</dd></div>
+<div class="membership"><dt>Tagged</dt><dd>{{.Tagged}}</dd></div>
+<div class="membership"><dt>Untagged</dt><dd>{{.Untagged}}</dd></div>
+</dl>
+</div>
+{{if or .Details.PoE (eq .Details.Kind "physical")}}
+<div>
+<h4>Power over Ethernet</h4>
+{{with .Details.PoE}}
+<dl>
+<div><dt>Admin</dt><dd>{{or .Admin "Unknown"}}</dd></div>
+<div><dt>State</dt><dd>{{or .State "Unknown"}}</dd></div>
+<div><dt>Measured draw</dt><dd>{{template "port-power" .PowerMW}}</dd></div>
+<div><dt>Allocated</dt><dd>{{template "port-power" .AllocatedMW}}</dd></div>
+<div><dt>Configured limit</dt><dd>{{template "port-power" .LimitMW}}</dd></div>
+<div><dt>Negotiation</dt><dd>{{template "poe-negotiation" .NegotiationOwner}}</dd></div>
+<div><dt>Class</dt><dd>{{or .Class "Unknown"}}</dd></div>
+<div><dt>Priority</dt><dd>{{or .Priority "Unknown"}}</dd></div>
+</dl>
+{{else}}<span class="subtle">Unknown</span>{{end}}
+</div>
+{{end}}
+<div>
+{{with .Details.Counters}}
+<table>
+<caption>Counters · {{$port.Name}}</caption>
+<thead><tr><th scope="col">Metric</th><th scope="col">Received</th><th scope="col">Transmitted</th></tr></thead>
+<tbody>
+<tr><th scope="row">Bytes</th><td>{{or .RxBytes "Unknown"}}</td><td>{{or .TxBytes "Unknown"}}</td></tr>
+<tr><th scope="row">Packets</th><td>{{or .RxPackets "Unknown"}}</td><td>{{or .TxPackets "Unknown"}}</td></tr>
+<tr><th scope="row">Errors</th><td>{{or .RxErrors "Unknown"}}</td><td>{{or .TxErrors "Unknown"}}</td></tr>
+<tr><th scope="row">Discards</th><td>{{or .RxDiscards "Unknown"}}</td><td>{{or .TxDiscards "Unknown"}}</td></tr>
+</tbody>
+</table>
+{{else}}<h4>Counters</h4><span class="subtle">Unknown</span>{{end}}
+</div>
+</div>
+</details>
+{{end}}
+{{end}}

@@ -1,0 +1,46 @@
+{{define "detail-page"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} — Beacon manager</title>
+<link rel="stylesheet" href="/static/beacon.css">
+</head>
+<body class="fleet admin">
+{{template "skiplink" .}}
+{{template "admin-header" .}}
+<nav class="admin-tabs" aria-label="Administration">
+<a href="/nodes{{if .Org}}?org={{.Org}}{{end}}" aria-current="location">Nodes</a>
+<a href="/networks{{if .Org}}?org={{.Org}}{{end}}">Networks</a>
+<a href="/probes{{if .Org}}?org={{.Org}}{{end}}">Active Probes</a>
+</nav>
+<main id="main" tabindex="-1">
+<h1>Node {{.Node.NodeID}}</h1>
+<script type="application/json" id="node-meta">{{.MetaJSON}}</script>
+<p><a href="{{.BackURL}}">Back to nodes</a></p>
+<p class="config-note">Reachability and health only. This view never shows raw device payloads.</p>
+<dl class="node-detail">
+<dt>Instance</dt><dd>{{.Node.Instance}}</dd>
+<dt>Organization</dt><dd>{{.Node.Org}}</dd>
+<dt>Node ID</dt><dd>{{.Node.NodeID}}</dd>
+<dt>Name</dt><dd>{{.Node.Name}}</dd>
+<dt>IP</dt><dd>{{.Node.IP}}</dd>
+<dt>Model</dt><dd>{{.Node.Model}}</dd>
+<dt>Type</dt><dd>{{.Node.Type}}</dd>
+<dt>Reachability</dt><dd>{{.Node.Reachability}}</dd>
+<dt>Health</dt><dd>{{.Node.Health}}</dd>
+<dt>Source</dt><dd>{{.Node.Source}}</dd>
+<dt>Schema version</dt><dd>{{.Node.SchemaVersion}}</dd>
+<dt>Last seen</dt><dd>{{.Node.LastSeen}}</dd>
+<dt>Version</dt><dd>{{.Node.Version}}</dd>
+</dl>
+{{if .Node.Labels}}
+<h2>Labels</h2>
+<dl class="node-labels">
+{{range .Node.Labels}}<dt>{{.Key}}</dt><dd>{{.Value}}</dd>{{end}}
+</dl>
+{{end}}
+</main>
+{{template "footer" .}}
+</body>
+</html>{{end}}

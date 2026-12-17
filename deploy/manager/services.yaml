@@ -1,0 +1,34 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: beacon-peer
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: beacon-manager
+  ports:
+    - {name: https, port: 8443, targetPort: https}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: beacon-manager
+spec:
+  selector:
+    app.kubernetes.io/name: beacon-manager
+  ports:
+    - {name: https, port: 443, targetPort: https}
+    - {name: callhome, port: 2069, targetPort: callhome}
+---
+# The UI, metrics and health routes have no login. Start with port-forward
+# only. Add narrow ingress rules at the site for trusted clients or gateways.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: beacon-manager
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: beacon-manager
+  policyTypes: [Ingress]
+  ingress: []

@@ -1,0 +1,24 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: beacon-manager
+spec:
+  template:
+    spec:
+      containers:
+        - name: manager
+          env:
+            - name: BEACON_FLEET_CONFIG
+              value: /run/beacon/fleet/sites.json
+            - name: BEACON_FLEET_KEYS
+              valueFrom:
+                secretKeyRef: {name: beacon-fleet, key: site-keys}
+          volumeMounts:
+            - {name: fleet, mountPath: /run/beacon/fleet, readOnly: true}
+      volumes:
+        - name: fleet
+          secret:
+            secretName: beacon-fleet
+            defaultMode: 0440
+            items:
+              - {key: sites.json, path: sites.json}

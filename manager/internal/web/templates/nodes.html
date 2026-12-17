@@ -1,0 +1,65 @@
+{{define "nodes-page"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} — Beacon manager</title>
+<link rel="stylesheet" href="/static/beacon.css">
+</head>
+<body class="fleet admin">
+{{template "skiplink" .}}
+{{template "admin-header" .}}
+<nav class="admin-tabs" aria-label="Administration">
+<a href="/nodes{{if .Org}}?org={{.Org}}{{end}}" aria-current="page">Nodes</a>
+<a href="/networks{{if .Org}}?org={{.Org}}{{end}}">Networks</a>
+<a href="/probes{{if .Org}}?org={{.Org}}{{end}}">Active Probes</a>
+</nav>
+<main id="main" tabindex="-1">
+<h1>Nodes{{if .Org}} — {{.Org}}{{end}}</h1>
+<script type="application/json" id="nodes-meta">{{.MetaJSON}}</script>
+<p class="paging-summary" role="status">Page {{.DisplayPage}} of {{.DisplayTotalPages}} — {{.Total}} total</p>
+<p><a href="/api/v2/reports/inventory.csv" download>Download inventory (CSV)</a></p>
+{{template "nodes-partial" .}}
+</main>
+{{template "footer" .}}
+</body>
+</html>{{end}}
+{{define "nodes-partial"}}<div id="nodes-table">
+{{if .Nodes}}
+<table>
+<caption>Inventory nodes, sorted by (instance, org, node-id)</caption>
+<thead>
+<tr>
+<th scope="col">Node ID</th>
+<th scope="col">Name</th>
+<th scope="col">IP</th>
+<th scope="col">Type</th>
+<th scope="col">Reachability</th>
+<th scope="col">Health</th>
+<th scope="col">Details</th>
+</tr>
+</thead>
+<tbody>
+{{range .Nodes}}
+<tr>
+<td>{{.NodeID}}<br><small>{{.Instance}} / {{.Org}}</small></td>
+<td>{{.Name}}</td>
+<td>{{.IP}}</td>
+<td>{{.Type}}</td>
+<td>{{.Reachability}}</td>
+<td>{{.Health}}</td>
+<td><a href="{{.DetailURL}}" hx-get="{{.DetailURL}}" hx-target="#main" hx-swap="outerHTML" hx-push-url="true">Open</a></td>
+</tr>
+{{end}}
+</tbody>
+</table>
+<nav aria-label="Pagination">
+<ul class="pager">
+{{if .HasPrev}}<li><a rel="prev" href="{{.PrevURL}}" hx-get="{{.PrevPartialURL}}" hx-target="#nodes-table" hx-swap="outerHTML" hx-push-url="true">Previous</a></li>{{end}}
+{{if .HasNext}}<li><a rel="next" href="{{.NextURL}}" hx-get="{{.NextPartialURL}}" hx-target="#nodes-table" hx-swap="outerHTML" hx-push-url="true">Next</a></li>{{end}}
+</ul>
+</nav>
+{{else}}
+<p class="empty-state">{{if .Org}}No nodes in this organization. A wrong organization filter shows an empty list — nothing leaks across orgs.{{else}}No nodes in this inventory. Seed synthetic fixtures or wait for probe observations.{{end}}</p>
+{{end}}
+</div>{{end}}

@@ -1,0 +1,18 @@
+{
+  "schema_version": 3,
+  "target_id": "lab-edge",
+  "target": "192.0.2.79",
+  "protocol": "c1200-xml",
+  "fields": {
+    "name": "switch-lab",
+    "serial": "PVN000000000",
+    "model": "C1200-48P-4G",
+    "firmware": "4.1.3.36",
+    "ports": [
+      {"name":"gi1","status":"up","details":{"if_index":1,"kind":"physical","admin":"up","speed_mbps":1000,"duplex":"full","auto_negotiate":true,"configured_duplex":"auto","lag":"LAG1","mode":"trunk","pvid":1,"tagged":[7,8,25],"untagged":[1],"poe":{"admin":"enabled","power_mw":5300,"limit_mw":15000,"priority":"high","allocated_mw":7200,"negotiation_owner":"lldp","class":4},"counters":{"rx_bytes":9007199254740993,"tx_bytes":0,"rx_packets":10}}},
+      {"name":"gi2","status":"down","details":{"if_index":2,"kind":"physical","admin":"up","auto_negotiate":false,"configured_speed_mbps":100,"configured_duplex":"half","mode":"access","pvid":7,"untagged":[7],"poe":{"admin":"disabled","power_mw":0,"allocated_mw":0,"class":0}}},
+      {"name":"LAG1","status":"unknown","details":{"if_index":49,"kind":"lag","lag_id":1,"admin":"down","mode":"trunk","pvid":1,"tagged":[7,8,25],"untagged":[1]}},
+      {"name":"VLAN1","status":"up","details":{"kind":"vlan","vlan_id":1,"admin":"up"}}
+    ]
+  }
+}

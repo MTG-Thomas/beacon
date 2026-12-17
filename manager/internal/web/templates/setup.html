@@ -1,0 +1,59 @@
+{{define "setup"}}
+<div class="fleet-heading">
+<div>
+<h1>Switch fleet</h1>
+<p class="fleet-scope">{{if .Org}}{{.Org}}{{else}}All customers{{end}}{{with .Filters.Get "site"}} · {{.}}{{end}}</p>
+</div>
+<span class="state subtle" role="status">Fleet is not configured</span>
+</div>
+<div class="setup">
+<section>
+<h2>Connect the first switch</h2>
+<ol>
+<li><strong>Assign a customer and site</strong>
+<p>Add the switch to the manager’s site assignments with its model, serial number and management address.</p></li>
+<li><strong>Verify the collection path</strong>
+<p>Confirm the collector can reach the assigned switch and verify its certificate.</p></li>
+<li><strong>Check the first reading</strong>
+<p>Run beacon-collect for the assigned switch. Check its identity and observation time here.</p></li>
+</ol>
+<a href="/nodes{{if .Org}}?org={{.Org}}{{end}}">View node inventory →</a>
+</section>
+{{if not .Locked}}
+<aside class="walkthrough" aria-label="Sample fleet">
+<strong class="sample-label">Sample data</strong>
+<svg viewBox="0 0 448 92" aria-hidden="true">
+<defs>
+<path id="jack" d="M0 3h4V0h5v3h4v9H0Z"/>
+<g id="bank">
+<use href="#jack"/><use href="#jack" x="17"/><use href="#jack" x="34"/><use href="#jack" x="51"/>
+<use href="#jack" x="68"/><use href="#jack" x="85"/><use href="#jack" x="102"/><use href="#jack" x="119"/>
+</g>
+<g id="sockets"><use href="#bank"/><use href="#bank" x="141"/><use href="#bank" x="282"/></g>
+</defs>
+<rect x="1" y="8" width="446" height="76" rx="6" fill="#1c3248" stroke="#526578"/>
+<g transform="translate(17 31)" fill="#536981">
+<use href="#sockets"/><use href="#sockets" transform="translate(0 30) scale(1 -1)"/>
+<g fill="#59dbba">
+<use href="#jack"/><use href="#jack" x="34"/><use href="#jack" x="51"/><use href="#jack" x="85"/>
+<use href="#jack" x="141"/><use href="#jack" x="158"/><use href="#jack" x="209"/>
+<use href="#jack" x="282"/><use href="#jack" x="333"/><use href="#jack" x="367"/>
+<g transform="translate(0 30) scale(1 -1)">
+<use href="#jack" x="17"/><use href="#jack" x="102"/><use href="#jack" x="175"/>
+<use href="#jack" x="226"/><use href="#jack" x="243"/><use href="#jack" x="299"/>
+<use href="#jack" x="350"/><use href="#jack" x="401"/>
+</g></g>
+<use href="#jack" x="243" fill="#ffc66a"/>
+<rect x="138" y="-4" width="19" height="20" rx="3" stroke="white" fill="none"/>
+</g>
+</svg>
+<h2>Inspect a C1200 port map</h2>
+<p>Inspect link speed and PoE draw, compare firmware and see how a missed reading appears. These four sample switches are separate from inventory.</p>
+<div class="sample-actions">
+<a href="/fleet?sample=1">Explore sample fleet <span aria-hidden="true">→</span></a>
+<a href="/fleet/device?sample=1&amp;org=Northline+Dental&amp;site=clinic&amp;target=CLINIC-SW01&amp;from=all">Open port map</a>
+</div>
+</aside>
+{{end}}
+</div>
+{{end}}

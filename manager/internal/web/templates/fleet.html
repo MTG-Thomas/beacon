@@ -1,0 +1,206 @@
+{{define "fleet-page"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} — Beacon manager</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath stroke='%23005cc5' stroke-width='4' d='M5 8v12M12 2v12M19 8v12'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/beacon.css">
+</head>
+<body class="fleet">
+{{template "skiplink" .}}
+<header class="fleet-header">
+{{template "brand"}}
+<nav aria-label="Primary">
+<a href="{{.BackURL}}" aria-current="{{if .Device}}location{{else}}page{{end}}">Fleet</a>
+<a href="/nodes{{if and .Org (not .Sample)}}?org={{.Org}}{{end}}">Administration</a>
+</nav>
+<span class="read-only">Read only</span>
+</header>
+<main id="main" tabindex="-1">
+{{if .Sample}}
+<aside class="sample-note"><span><strong>Sample data</strong> · 16 Dec 2026, 14:32 UTC</span><a href="/fleet">Exit sample</a></aside>
+{{end}}
+{{if .Setup}}
+{{template "setup" .}}
+{{else if .Message}}
+<h1>{{.Title}}</h1>
+<p role="{{if .IsError}}alert{{else}}status{{end}}">{{.Message}}</p>
+{{if .IsError}}<a href="{{.BackURL}}">Return to fleet</a> · {{end}}<a href="/nodes{{if .Org}}?org={{.Org}}{{end}}">View nodes</a>
+{{else if .Device}}
+<a class="fleet-back" href="{{.BackURL}}">← Back to fleet</a>
+{{template "fleet-device" .Device}}
+{{else}}
+{{template "fleet-list" .}}
+{{end}}
+</main>
+{{template "footer" .}}
+</body>
+</html>{{end}}
+
+{{define "fleet-list"}}
+<div class="fleet-heading">
+<div>
+<h1>Switch fleet</h1>
+<p class="fleet-scope">{{if .Org}}{{.Org}}{{else}}All customers{{end}} · {{with .Filters.Get "site"}}{{or (index $.Sites .) .}}{{else}}All sites{{end}}</p>
+</div>
+<a class="attention-filter" href="{{.AttentionURL}}"{{if .Filters.Has "attention"}} aria-current="true"{{end}} title="Filter by stale observations or configuration drift">
+<span aria-hidden="true">{{if .Filters.Has "attention"}}✓{{end}}</span>Needs attention ({{.Attention}})
+</a>
+</div>
+<form class="fleet-filters" method="get" action="/fleet" aria-label="Filter switches">
+<label>Customer
+<input name="org" value="{{.Org}}" maxlength="128" {{if .Locked}}readonly{{else}}placeholder="All customers" list="fleet-orgs"{{end}}>
+</label>
+{{if not .Locked}}
+<datalist id="fleet-orgs">{{range $org, $_ := .Orgs}}<option value="{{$org}}"></option>{{end}}</datalist>
+{{end}}
+<label>Site
+<select name="site">
+<option value="">All sites</option>
+{{range $id, $name := .Sites}}<option value="{{$id}}" {{if eq ($.Filters.Get "site") $id}}selected{{end}}>{{if and $name (ne $name $id)}}{{$name}} · {{end}}{{$id}}</option>{{end}}
+</select>
+</label>
+<label>Search
+<input type="search" name="q" value="{{.Filters.Get "q"}}" maxlength="128" placeholder="Name, IP, model or serial">
+</label>
+<label>Observation
+<select name="status">
+<option value="">All states</option>
+<option value="fresh" {{if eq (.Filters.Get "status") "fresh"}}selected{{end}}>Fresh</option>
+<option value="stale" {{if eq (.Filters.Get "status") "stale"}}selected{{end}}>Stale</option>
+<option value="pending" {{if eq (.Filters.Get "status") "pending"}}selected{{end}}>Pending</option>
+</select>
+</label>
+<label>Configuration
+<select name="drift">
+<option value="">All states</option>
+<option value="drift" {{if eq (.Filters.Get "drift") "drift"}}selected{{end}}>Drift</option>
+<option value="match" {{if eq (.Filters.Get "drift") "match"}}selected{{end}}>Match</option>
+<option value="unknown" {{if eq (.Filters.Get "drift") "unknown"}}selected{{end}}>Unknown</option>
+<option value="unmanaged" {{if eq (.Filters.Get "drift") "unmanaged"}}selected{{end}}>Unmanaged</option>
+</select>
+</label>
+{{if .Sample}}<input type="hidden" name="sample" value="1">{{end}}
+{{if .Filters.Has "attention"}}<input type="hidden" name="attention" value="1">{{end}}
+{{if .Filters.Has "size"}}<input type="hidden" name="size" value="{{.Filters.Get "size"}}">{{end}}
+<button type="submit">Apply</button>
+<a href="{{.ClearURL}}" title="Clear search, observation, attention and configuration filters">Reset</a>
+</form>
+<p class="fleet-counts" role="status">
+<span><b>{{.Total}}</b> {{if eq .Total 1}}switch{{else}}switches{{end}}</span>
+<span {{if .Stale}}class="exception"{{end}}><b>{{.Stale}}</b> stale</span>
+<span {{if .Pending}}class="exception"{{end}}><b>{{.Pending}}</b> pending</span>
+<span {{if .Drift}}class="exception"{{end}}><b>{{.Drift}}</b> with drift</span>
+</p>
+{{if .Rows}}
+<div class="fleet-scroll" tabindex="0" role="region" aria-label="Fleet results">
+<table class="fleet-table">
+<caption>Switches {{.First}}–{{.Last}} of {{.Total}} · Select a switch to inspect its ports · Times in UTC</caption>
+<thead><tr>
+<th scope="col">Switch</th>
+<th scope="col">Customer / site</th>
+<th scope="col">Assigned model / serial</th>
+<th scope="col">Identity</th>
+<th scope="col">Last observation</th>
+<th scope="col">Configuration</th>
+</tr></thead>
+<tbody>
+{{range .Rows}}
+<tr>
+<th scope="row"><a class="device-link" href="{{.DetailURL}}">{{or .Name .TargetID}}</a>
+{{if or .IP .Name}}<small class="mono">{{or .IP .TargetID}}</small>{{end}}</th>
+<td data-label="Customer / site">{{.Org}}<small>{{or .SiteName .Site}}</small></td>
+<td data-label="Assigned model / serial"><span class="mono">{{.Model}}</span><small class="mono">{{.Serial}}</small></td>
+<td data-label="Identity">{{template "fleet-identity" .}}</td>
+<td data-label="Last observation">{{template "fleet-observation" .}}</td>
+<td data-label="Configuration">{{template "fleet-drift" .}}{{with .Template}}<small>{{.}}</small>{{end}}</td>
+</tr>
+{{end}}
+</tbody></table>
+</div>
+{{else if .Total}}
+<p class="empty-state" role="status">This page is empty. <a href="{{.FirstURL}}">Return to the first page</a></p>
+{{else if or .Org (.Filters.Get "site") (.Filters.Has "attention") (.Filters.Get "q") (.Filters.Get "status") (.Filters.Get "drift")}}
+<p class="empty-state" role="status">No matching switches. Check the customer and site{{if or (.Filters.Has "attention") (.Filters.Get "q") (.Filters.Get "status") (.Filters.Get "drift")}} or <a href="{{.ClearURL}}">reset filters</a>{{end}}.</p>
+{{else}}
+<p class="empty-state" role="status">No switches assigned. Check the site assignments on this manager.</p>
+{{end}}
+{{if or .PrevURL .NextURL}}
+<nav class="fleet-pager" aria-label="Pagination">
+{{if .PrevURL}}<a rel="prev" href="{{.PrevURL}}">← Previous</a>{{end}}
+{{if .NextURL}}<a rel="next" href="{{.NextURL}}">Next →</a>{{end}}
+</nav>
+{{end}}
+{{if .Stale}}<p class="config-note">Stale observations show the last reported state. Current reachability is unknown.</p>{{end}}
+{{end}}
+
+{{define "fleet-identity"}}{{if .Verified}}Verified{{else}}<span class="subtle">Unverified</span>{{end}}{{end}}
+
+{{define "fleet-observation"}}
+{{if .ObservedAt.IsZero}}<span class="state">Pending</span><small>No observations</small>
+{{else}}
+<span class="state {{.Status}}">{{if eq .Status "fresh"}}Fresh{{else if eq .Status "stale"}}Stale{{else}}Unknown{{end}}</span>
+<small><time datetime="{{.ObservedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{.ObservedAt.UTC.Format "02 Jan 2006 · 15:04"}}</time></small>
+{{end}}
+{{end}}
+
+{{define "fleet-drift"}}
+{{if eq .Drift "drift"}}<strong class="exception drift">Drift</strong>
+{{else if eq .Drift "match"}}<span class="config-match">Match</span>
+{{else if eq .Drift "unmanaged"}}<span class="subtle">Unmanaged</span>
+{{else}}<span class="subtle">Unknown</span>{{end}}
+{{end}}
+
+{{define "fleet-device"}}
+<div class="fleet-heading device-heading">
+<div>
+<p class="fleet-scope">{{.Org}} / {{or .SiteName .Site}}{{if and .SiteName (ne .SiteName .Site)}} ({{.Site}}){{end}}</p>
+<h1>{{or .Name .TargetID}} <span class="model">{{.Model}}</span></h1>
+</div>
+<div class="last-reading">{{template "fleet-observation" .}}{{if not .ObservedAt.IsZero}} UTC{{end}}</div>
+</div>
+{{if eq .Status "stale"}}<p class="fleet-note">Stale observation. Configuration and ports show the last reported state. Current reachability is unknown.</p>
+{{else if eq .Protocol "direct"}}<p class="fleet-note">This switch has a direct management claim. Beacon is waiting for a verified collection path.</p>
+{{else if not .Verified}}<p class="fleet-note">Beacon has yet to verify the assigned model and serial together.</p>{{end}}
+{{if eq .Drift "drift"}}
+{{if and .ExpectedFirmware (ne .ExpectedFirmware .Firmware)}}<p class="fleet-note"><strong>Firmware drift</strong> · Reported {{or .Firmware "Unknown"}} · Expected {{.ExpectedFirmware}}</p>{{end}}
+{{if and .ExpectedName (ne .ExpectedName .Name)}}<p class="fleet-note"><strong>Name drift</strong> · Reported {{or .Name "Unknown"}} · Expected {{.ExpectedName}}</p>{{end}}
+{{end}}
+{{template "faceplate" .}}
+<h2 class="section-title">Switch identity</h2>
+<dl class="fleet-facts">
+<div><dt>Target</dt><dd class="mono">{{.TargetID}}</dd></div>
+<div><dt>Management IP</dt><dd class="mono">{{or .IP "Unassigned"}}</dd></div>
+<div><dt>Assigned model</dt><dd class="mono">{{.Model}}</dd></div>
+<div><dt>Assigned serial</dt><dd class="mono">{{.Serial}}</dd></div>
+<div><dt>Identity</dt><dd>{{template "fleet-identity" .}}</dd></div>
+<div><dt>Collection</dt><dd>{{if eq .Protocol "direct"}}Direct claim{{else if eq .Protocol "snmpv2c"}}SNMPv2c{{else if eq .Protocol "c1200-xml"}}C1200 XML{{else}}Unknown{{end}}</dd></div>
+
+</dl>
+<div class="fleet-columns">
+<section>
+<div class="fleet-heading"><h2>Configuration</h2>{{template "fleet-drift" .}}</div>
+<table>
+<caption>{{if .Template}}Template · {{.Template}}{{else}}No firmware template assigned{{end}}</caption>
+<thead><tr><th scope="col">Setting</th><th scope="col">Intended</th><th scope="col">Observed</th></tr></thead>
+<tbody>
+<tr><th scope="row">Name</th><td>{{or .ExpectedName "Unspecified"}}</td><td>{{or .Name "Unknown"}}</td></tr>
+<tr><th scope="row">Firmware</th><td>{{or .ExpectedFirmware "Unspecified"}}</td><td>{{or .Firmware "Unknown"}}</td></tr>
+</tbody>
+</table>
+</section>
+<section>
+<h2>Cisco feature matrix</h2>
+{{if .Firmware}}
+<p>Assigned model and reported firmware</p>
+<dl class="fleet-capability">
+<div><dt>Direct management</dt><dd>{{if .Capability.Direct}}Listed{{else}}Unconfirmed{{end}}</dd></div>
+<div><dt>Embedded probe</dt><dd>{{if .Capability.Embedded}}Listed{{else}}Unconfirmed{{end}}</dd></div>
+</dl>
+<p class="config-note">{{or .Capability.Reason "Native Beacon support is unverified."}}</p>
+{{else}}<p class="config-note">A firmware observation is required to check Cisco features. Native Beacon support is unverified.</p>{{end}}
+</section>
+</div>
+{{template "fleet-ports" .}}
+{{end}}

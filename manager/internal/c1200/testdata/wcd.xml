@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ResponseData>
+  <ActionStatus>
+    <statusCode>0</statusCode>
+    <statusMessage>OK</statusMessage>
+  </ActionStatus>
+  <DeviceConfiguration>
+    <IPv4InterfaceList>
+      <IPv4Interface>
+        <Interface>VLAN 1</Interface>
+        <IPAddress>192.0.2.79</IPAddress>
+        <SubnetMask>255.255.255.0</SubnetMask>
+        <Status>Up</Status>
+      </IPv4Interface>
+      <IPv4Interface>
+        <Interface>VLAN 20</Interface>
+        <IPAddress>198.51.100.7</IPAddress>
+        <SubnetMask>255.255.255.0</SubnetMask>
+        <Status>Up</Status>
+      </IPv4Interface>
+    </IPv4InterfaceList>
+  </DeviceConfiguration>
+</ResponseData>

@@ -1,0 +1,144 @@
+/* The control and its readout share a radio, so keyboard selection works offline. */
+.faceplate {
+  container: plate / inline-size;
+  margin-block: 1.25rem;
+}
+.fp-toolbar, .fp-key, .fp-modes, .fp-links, .fp-power {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+}
+.fp-toolbar, .fp-key { justify-content: space-between; }
+.fp-toolbar { margin-bottom: .75rem; }
+.fp-modes {
+  gap: 0;
+  font-size: .875rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: .1875rem;
+  border-radius: .55rem;
+}
+.faceplate input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+.faceplate label { cursor: pointer; }
+.fp-modes label {
+  padding: .35rem 1rem;
+  font-weight: 600;
+  border-radius: .375rem;
+  color: var(--muted);
+}
+.fp-modes input:checked + label {
+  background: var(--bg);
+  box-shadow: 0 1px 3px #00132425;
+  color: var(--accent);
+}
+.fp-modes input:focus-visible + label { outline: 2px solid var(--accent); }
+
+.fp-board {
+  --rim: .875rem;
+  padding: var(--rim);
+  background: #142333;
+  color: #eef6ff;
+  border-radius: .625rem;
+}
+.fp-key { font-size: .875rem; margin-bottom: .75rem; }
+.fp-links, .fp-power { color: #d4deeb; }
+.fp-key span span { display: inline-flex; align-items: center; gap: .35rem; }
+.fp-links span::before, .fp-power .fp-draw::before {
+  content: "";
+  width: .6rem;
+  height: .6rem;
+  background: var(--lamp);
+  border-radius: .125rem;
+}
+.fp-up { --lamp: #52dab2; }
+.fp-down { --lamp: #718499; }
+.fp-unknown { --lamp: #f8c472; }
+.fp-power, .faceplate:has(#fp-power:checked) .fp-links { display: none; }
+.faceplate:has(#fp-power:checked) .fp-power { display: flex; }
+.fp-power .fp-draw, .faceplate:has(#fp-power:checked) .fp-draw { --lamp: #67c7ff; }
+.faceplate:has(#fp-power:checked) .fp-zero { --lamp: #718499; }
+.faceplate:has(#fp-power:checked) .fp-unmeasured { --lamp: #f8c472; }
+.fp-ports {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 6rem), 1fr));
+}
+.fp-jack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .25rem;
+  padding: .25rem .125rem;
+  border-radius: .25rem;
+  color: #d4deeb;
+  font: .8125rem/1.2 ui-monospace, Consolas, monospace;
+  text-align: center;
+}
+.fp-jack i {
+  display: grid;
+  place-items: center;
+  background: var(--lamp);
+  width: min(100%, 2rem);
+  aspect-ratio: 1.25;
+  color: #102338;
+  border-radius: .125rem;
+  font: 700 .75rem/1 system-ui, sans-serif;
+  clip-path: polygon(0 14%, 26% 14%, 26% 0, 74% 0, 74% 14%, 100% 14%, 100% 100%, 0 100%);
+}
+.fp-unknown i::before { content: "?"; }
+.fp-down i::before { content: "–"; }
+.fp-up.fp-draw i::before, .faceplate:has(#fp-power:checked) .fp-draw i::before {
+  content: "";
+  width: 45%;
+  height: 70%;
+  background: currentColor;
+  clip-path: polygon(55% 0, 100% 0, 63% 41%, 100% 41%, 20% 100%, 37% 56%, 0 56%);
+}
+.faceplate:has(#fp-power:checked) .fp-unmeasured i::before { content: "?"; }
+.faceplate:has(#fp-power:checked) .fp-zero i::before { content: "0"; }
+.fp-jack:hover, .fp-ports input:checked + label { color: #fff; background: #395673; }
+.fp-ports input:checked + label { outline: 2px solid #fff; outline-offset: -2px; }
+.fp-ports input:focus-visible + label { outline: 2px dashed #fff; outline-offset: -2px; }
+.fp-readout { display: none; }
+.fp-ports input:checked + label + .fp-readout {
+  display: grid;
+  grid-column: 1 / -1;
+  order: 1;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: .75rem;
+  margin: var(--rim) calc(-1 * var(--rim)) calc(-1 * var(--rim));
+  padding: var(--rim) 0;
+  background: var(--bg);
+  color: var(--fg);
+  border-bottom: 1px solid var(--border);
+}
+.fp-readout dd { font-weight: 600; margin: .2rem 0 0; }
+
+/* Full-width C1200, two rows of 26. On smaller screens wrap pairs together. */
+.fp-paired { grid-template-columns: repeat(26, minmax(0, 1fr)); }
+.fp-paired label:nth-of-type(odd) { grid-row: 1; }
+.fp-paired label:nth-of-type(even) { grid-row: 2; flex-direction: column-reverse; }
+.fp-paired label:nth-of-type(even) i, .fp-paired label:nth-of-type(even) i::before { transform: scaleY(-1); }
+.fp-sfp i { clip-path: none; box-shadow: inset 0 0 0 2px var(--lamp), inset 0 0 0 4px #142333; }
+@container plate (max-width: 47rem) {
+  .fp-paired { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .fp-paired label:nth-of-type(n+25):nth-of-type(odd) { grid-row: 3; }
+  .fp-paired label:nth-of-type(n+25):nth-of-type(even) { grid-row: 4; }
+  .fp-paired label.fp-sfp:nth-of-type(n) { grid-row: 5; flex-direction: column; }
+  .fp-ports input:checked + label + .fp-readout { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container plate (max-width: 24rem) {
+  .fp-paired { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .fp-paired label:nth-of-type(n+17):nth-of-type(odd) { grid-row: 3; }
+  .fp-paired label:nth-of-type(n+17):nth-of-type(even) { grid-row: 4; }
+  .fp-paired label:nth-of-type(n+33):nth-of-type(odd) { grid-row: 5; }
+  .fp-paired label:nth-of-type(n+33):nth-of-type(even) { grid-row: 6; }
+  .fp-paired label.fp-sfp:nth-of-type(n) { grid-row: 7; }
+  .fp-ports input:checked + label + .fp-readout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

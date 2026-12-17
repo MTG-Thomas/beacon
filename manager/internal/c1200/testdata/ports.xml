@@ -1,0 +1,30 @@
+<ResponseData><DeviceConfiguration>
+  <Standard802_3List>
+    <Entry><interfaceName>gi2</interfaceName><interfaceType>1</interfaceType><interfaceID>2</interfaceID>
+      <linkState>2</linkState><adminState>1</adminState><speedOper>1000</speedOper><duplexOperMode>2</duplexOperMode>
+      <autoNegotiationAdminEnabled>2</autoNegotiationAdminEnabled><speedAdmin>100</speedAdmin><duplexAdminMode>2</duplexAdminMode></Entry>
+    <Entry><interfaceName>gi1</interfaceName><interfaceType>1</interfaceType><interfaceID>1</interfaceID>
+      <linkState>1</linkState><adminState>1</adminState><speedOper>1000</speedOper><duplexOperMode>2</duplexOperMode>
+      <autoNegotiationAdminEnabled>1</autoNegotiationAdminEnabled><LAGID>1</LAGID><interfaceDescription>private</interfaceDescription></Entry>
+    <Entry><interfaceName>LAG1</interfaceName><interfaceType>2</interfaceType><interfaceID>1</interfaceID>
+      <linkState>4</linkState><adminState>2</adminState></Entry>
+  </Standard802_3List>
+  <StatisticsList>
+    <InterfaceStatisticsEntry><interfaceName>gi1</interfaceName>
+      <receivePacketByteCount>9007199254740993</receivePacketByteCount><transmitPacketByteCount>0</transmitPacketByteCount>
+      <receiveUnicastPacketCount>7</receiveUnicastPacketCount><receiveMulticastPacketCount>2</receiveMulticastPacketCount>
+      <receiveBroadcastPacketCount>1</receiveBroadcastPacketCount><transmitUnicastPacketCount>4</transmitUnicastPacketCount>
+    </InterfaceStatisticsEntry>
+  </StatisticsList>
+  <PoEPSEInterfaceList>
+    <Interface><interfaceName>gi2</interfaceName><adminEnable>2</adminEnable><outputPower>0</outputPower>
+      <negotiationAllocatedPower>0</negotiationAllocatedPower><powerClassification>1</powerClassification></Interface>
+    <Interface><interfaceName>gi1</interfaceName><adminEnable>1</adminEnable><outputPower>5300</outputPower><powerPriority>2</powerPriority><powerLimit>15000</powerLimit>
+      <negotiationProtocolOwner>2</negotiationProtocolOwner><negotiationAllocatedPower>7200</negotiationAllocatedPower><powerClassification>5</powerClassification></Interface>
+  </PoEPSEInterfaceList>
+  <FullInterfaceList><data><interfaceNameList>
+    <entry><ifIndex>1</ifIndex><ifName>gi1</ifName></entry>
+    <entry><ifIndex>2</ifIndex><ifName>gi2</ifName></entry>
+    <entry><ifIndex>49</ifIndex><ifName>LAG1</ifName></entry>
+  </interfaceNameList></data></FullInterfaceList>
+</DeviceConfiguration><ActionStatus><statusCode>0</statusCode></ActionStatus></ResponseData>

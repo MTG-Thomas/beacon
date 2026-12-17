@@ -1,0 +1,65 @@
+{{define "networks-page"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} — Beacon manager</title>
+<link rel="stylesheet" href="/static/beacon.css">
+</head>
+<body class="fleet admin">
+{{template "skiplink" .}}
+{{template "admin-header" .}}
+<nav class="admin-tabs" aria-label="Administration">
+<a href="/nodes{{if .Org}}?org={{.Org}}{{end}}">Nodes</a>
+<a href="/networks{{if .Org}}?org={{.Org}}{{end}}" aria-current="page">Networks</a>
+<a href="/probes{{if .Org}}?org={{.Org}}{{end}}">Active Probes</a>
+</nav>
+<main id="main" tabindex="-1">
+<h1>Beacon Networks{{if .Org}} — {{.Org}}{{end}}</h1>
+<script type="application/json" id="networks-meta">{{.MetaJSON}}</script>
+<p class="paging-summary" role="status">Page {{.DisplayPage}} of {{.DisplayTotalPages}} — {{.Total}} total</p>
+<p class="config-note">Access-key metadata only. Secrets are shown once at issuance and never here.</p>
+{{template "networks-partial" .}}
+</main>
+{{template "footer" .}}
+</body>
+</html>{{end}}
+{{define "networks-partial"}}<div id="networks-table">
+{{if .Networks}}
+<table>
+<caption>Beacon Networks, sorted by id</caption>
+<thead>
+<tr>
+<th scope="col">Network ID</th>
+<th scope="col">Name</th>
+<th scope="col">Organization</th>
+<th scope="col">Key ID</th>
+<th scope="col">Key state</th>
+<th scope="col">Key created</th>
+<th scope="col">Key last used</th>
+</tr>
+</thead>
+<tbody>
+{{range .Networks}}
+<tr>
+<td>{{.ID}}</td>
+<td>{{.Name}}</td>
+<td>{{.Org}}</td>
+<td>{{.KeyID}}</td>
+<td>{{.KeyState}}</td>
+<td>{{.KeyCreatedAt}}</td>
+<td>{{.KeyLastUsedAt}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+<nav aria-label="Pagination">
+<ul class="pager">
+{{if .HasPrev}}<li><a rel="prev" href="{{.PrevURL}}" hx-get="{{.PrevPartialURL}}" hx-target="#networks-table" hx-swap="outerHTML" hx-push-url="true">Previous</a></li>{{end}}
+{{if .HasNext}}<li><a rel="next" href="{{.NextURL}}" hx-get="{{.NextPartialURL}}" hx-target="#networks-table" hx-swap="outerHTML" hx-push-url="true">Next</a></li>{{end}}
+</ul>
+</nav>
+{{else}}
+<p class="empty-state">{{if .Org}}No Beacon Networks in this organization. A wrong organization filter shows an empty list — nothing leaks across orgs.{{else}}No Beacon Networks in this inventory. Seed an enrollment network or issue access keys first.{{end}}</p>
+{{end}}
+</div>{{end}}

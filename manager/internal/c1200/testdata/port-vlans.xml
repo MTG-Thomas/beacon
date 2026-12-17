@@ -1,0 +1,6 @@
+<ResponseData><DeviceConfiguration><VLANInterfaceISList>
+  <Entry><interfaceName>gi1</interfaceName><switchportModeAdmin>11</switchportModeAdmin><accessPVID>42</accessPVID></Entry>
+  <Entry><interfaceName>gi2</interfaceName><switchportModeAdmin>11</switchportModeAdmin><accessPVID>7</accessPVID></Entry>
+  <Entry><interfaceName>LAG1</interfaceName><switchportModeAdmin>12</switchportModeAdmin><trunkNativeVID>1</trunkNativeVID>
+    <trunkMemberVLANs>1-4094</trunkMemberVLANs><trunkActiveMemberVLANs>1,7-8,25</trunkActiveMemberVLANs></Entry>
+</VLANInterfaceISList></DeviceConfiguration></ResponseData>

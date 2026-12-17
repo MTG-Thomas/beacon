@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "target_id": "lab-edge",
+  "target": "192.0.2.79",
+  "protocol": "c1200-xml",
+  "fields": {
+    "name": "switch-lab",
+    "serial": "PVN000000000",
+    "model": "C1200-48P-4G",
+    "firmware": "4.1.3.36",
+    "ports": [
+      {"name": "gi1", "status": "unknown"},
+      {"name": "gi2", "status": "unknown"},
+      {"name": "LAG1", "status": "unknown"}
+    ]
+  }
+}

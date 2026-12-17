@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: beacon-manager
+spec:
+  # One owner of probe sessions, the offline sweep, discovery and reporting.
+  serviceName: beacon-peer
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: beacon-manager
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: beacon-manager
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: manager
+          # Substitute the published digest in the site overlay.
+          image: registry.invalid/beacon-manager:unconfigured
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          args:
+            - --pg-wait=60s
+            - --require-jwt-keys
+            - --addr=127.0.0.1:8080
+            - --tls-addr=:8443
+            - --tls-cert=/run/beacon/tls/tls.crt
+            - --tls-key=/run/beacon/tls/tls.key
+            - --callhome-addr=:2069
+            - --callhome-allow-nonloopback
+            - --callhome-cert=/run/beacon/tls/tls.crt
+            - --callhome-key=/run/beacon/tls/tls.key
+          env:
+            # Non-empty by construction. An empty DSN selects demo memory.
+            - name: BEACON_PG_DSN
+              value: user=beacon dbname=beacon sslmode=verify-full sslrootcert=/run/beacon/db/ca.crt
+            - name: PGHOST
+              value: beacon-postgres
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: {name: beacon-runtime, key: pg-password}
+            - name: BEACON_JWT_KEYS
+              valueFrom:
+                secretKeyRef: {name: beacon-runtime, key: jwt-keys}
+          volumeMounts:
+            - {name: tls, mountPath: /run/beacon/tls, readOnly: true}
+            - {name: db-ca, mountPath: /run/beacon/db, readOnly: true}
+          ports:
+            - {name: https, containerPort: 8443}
+            - {name: callhome, containerPort: 2069}
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {memory: 512Mi}
+          startupProbe:
+            httpGet: {scheme: HTTPS, path: /livez, port: https}
+            periodSeconds: 2
+            failureThreshold: 60
+          # A database outage should withdraw traffic without killing sessions.
+          readinessProbe:
+            httpGet: {scheme: HTTPS, path: /healthz, port: https}
+            timeoutSeconds: 5
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {scheme: HTTPS, path: /livez, port: https}
+            periodSeconds: 10
+            timeoutSeconds: 3
+      volumes:
+        - name: tls
+          secret:
+            secretName: beacon-tls
+            defaultMode: 0440
+        - name: db-ca
+          secret:
+            secretName: beacon-runtime
+            defaultMode: 0440
+            items:
+              - {key: pg-ca.crt, path: ca.crt}

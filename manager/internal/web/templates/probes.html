@@ -1,0 +1,65 @@
+{{define "probes-page"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} — Beacon manager</title>
+<link rel="stylesheet" href="/static/beacon.css">
+</head>
+<body class="fleet admin">
+{{template "skiplink" .}}
+{{template "admin-header" .}}
+<nav class="admin-tabs" aria-label="Administration">
+<a href="/nodes{{if .Org}}?org={{.Org}}{{end}}">Nodes</a>
+<a href="/networks{{if .Org}}?org={{.Org}}{{end}}">Networks</a>
+<a href="/probes{{if .Org}}?org={{.Org}}{{end}}" aria-current="page">Active Probes</a>
+</nav>
+<main id="main" tabindex="-1">
+<h1>Active Probes{{if .Org}} — {{.Org}}{{end}}</h1>
+<script type="application/json" id="probes-meta">{{.MetaJSON}}</script>
+<p class="paging-summary" role="status">Page {{.DisplayPage}} of {{.DisplayTotalPages}} — {{.Total}} total</p>
+<p class="config-note">Live callhome Connections only. Remote addresses show the peer IP; ports are redacted.</p>
+{{template "probes-partial" .}}
+</main>
+{{template "footer" .}}
+</body>
+</html>{{end}}
+{{define "probes-partial"}}<div id="probes-table">
+{{if .Probes}}
+<table>
+<caption>Active callhome Probes, sorted by probe id</caption>
+<thead>
+<tr>
+<th scope="col">Probe ID</th>
+<th scope="col">Node ID</th>
+<th scope="col">Beacon Network</th>
+<th scope="col">Organization</th>
+<th scope="col">Connected at</th>
+<th scope="col">Remote IP</th>
+<th scope="col">Services</th>
+</tr>
+</thead>
+<tbody>
+{{range .Probes}}
+<tr>
+<td>{{.ProbeID}}</td>
+<td>{{.NodeID}}</td>
+<td>{{.NetworkID}}</td>
+<td>{{.Org}}</td>
+<td>{{.ConnectedAt}}</td>
+<td>{{.RemoteIP}}</td>
+<td>{{range $i, $s := .Services}}{{if $i}}, {{end}}{{$s}}{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+<nav aria-label="Pagination">
+<ul class="pager">
+{{if .HasPrev}}<li><a rel="prev" href="{{.PrevURL}}" hx-get="{{.PrevPartialURL}}" hx-target="#probes-table" hx-swap="outerHTML" hx-push-url="true">Previous</a></li>{{end}}
+{{if .HasNext}}<li><a rel="next" href="{{.NextURL}}" hx-get="{{.NextPartialURL}}" hx-target="#probes-table" hx-swap="outerHTML" hx-push-url="true">Next</a></li>{{end}}
+</ul>
+</nav>
+{{else}}
+<p class="empty-state">{{if .Org}}No active Probes in this organization. A wrong organization filter shows an empty list — nothing leaks across orgs.{{else}}No active Probes. Probes appear here while their callhome Connection is live.{{end}}</p>
+{{end}}
+</div>{{end}}
