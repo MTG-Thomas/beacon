@@ -36,7 +36,7 @@ service is required.
 | [Manager](manager/cmd/beacon) | Fleet UI, API, events, signed intake and probe connections |
 | [Collector](manager/cmd/beacon-collect) | One read-only C1200 target on a reachable network |
 | [Probe](go-probe) | Persistent callhome and relay, or a one-shot SNMP poll |
-| [C1200 reader](manager/cmd/c1200read) | Capture a bounded observation for a custom adapter |
+| [C1200 reader](manager/cmd/c1200read) | Capture an observation directly or use the [dedicated Windows runner](docs/dedicated-runner.md) |
 | [Contracts](contracts) | Independent protocol vectors for compatibility testing |
 
 ## Compatibility and limits

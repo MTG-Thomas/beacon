@@ -1,6 +1,6 @@
 // Command c1200read is a minimal, read-only C1200 pilot reader used for
-// hardware qualification through the bounded runner. It prints one JSON
-// result and performs no writes.
+// hardware qualification through the bounded runner. Direct mode prints one
+// JSON result. Dedicated runner mode queues only encrypted reports locally.
 //
 // This exists so the E2E proof ships the smallest possible static binary;
 // it wraps the same manager/internal/c1200 driver used by the manager.
@@ -31,6 +31,17 @@ func main() {
 }
 
 func run(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "--runner" {
+		if len(args) != 5 || args[1] != "--profile" || args[3] != "--request-id" ||
+			!validUUID(args[2]) || !validUUID(args[4]) {
+			return fmt.Errorf("expected --runner --profile <uuid> --request-id <uuid>")
+		}
+		if err := runDedicated(args[2], args[4]); err != nil {
+			return fmt.Errorf("%s %w", args[4], err)
+		}
+		_, err := fmt.Fprintln(out, args[4], "accepted")
+		return err
+	}
 	fs := flag.NewFlagSet("c1200read", flag.ContinueOnError)
 	base := fs.String("base-url", "", "explicit device origin, e.g. https://192.0.2.79")
 	target := fs.String("target-id", "c1200", "caller-assigned stable identity")
