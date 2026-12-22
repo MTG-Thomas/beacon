@@ -127,7 +127,7 @@ func deviceDetail(d *fleet.Device) *fleetDetail {
 }
 
 func (view *fleetDetail) ExplainCBDDefaults() bool {
-	if view.Protocol != "c1200-xml" {
+	if view.Protocol != "c1200-xml" && view.Protocol != "cbs-xml" {
 		return false
 	}
 	return view.Aggregates.Unknown != 0 || slices.ContainsFunc(view.Ports, func(p fleet.Port) bool {

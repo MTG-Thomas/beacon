@@ -63,10 +63,13 @@ package c1200
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/xml"
 	"errors"
@@ -161,6 +164,10 @@ type Config struct {
 	Timeout time.Duration
 	// Now stamps observations. Nil selects time.Now.
 	Now func() time.Time
+	// CBS selects the Cisco Business 250/350 XML dialect: the session path
+	// prefix comes from GET / and credentials use the encrypted login
+	// handshake. The zero value keeps the C1200 wire contract unchanged.
+	CBS bool
 }
 
 // Client is one pinned, cookie-holding C1200 reader. It is safe for
@@ -171,8 +178,19 @@ type Client struct {
 	pin      []byte
 	http     *http.Client
 	mu       sync.Mutex
+	pathMu   sync.Mutex
+	prefix   string
 	observed string
 }
+
+const (
+	// cbsSystemFile is the XML action endpoint below the CBS session prefix.
+	cbsSystemFile = "/system.xml"
+	// cbsWCDFile is the CBS section reader endpoint below the session prefix.
+	cbsWCDFile = "/device/wcd"
+	// cbsCoreMetadataPath is the fixed suffix of the initial CBW path redirect.
+	cbsMetadataFile = "log_off_page.htm"
+)
 
 // New validates cfg and builds the pinned transport. It performs no I/O.
 func New(cfg Config) (*Client, error) {
@@ -879,7 +897,16 @@ func (c *Client) fetchSections(ctx context.Context, user, password string, queri
 	ctx, cancel := context.WithTimeout(parentCtx, timeout)
 	defer cancel()
 
-	loginDoc, err := c.get(ctx, c.systemURL("login", user, password), "GET /System.xml?action=login")
+	prefix := ""
+	if c.cfg.CBS {
+		discovered, derr := c.cbsPrefix(ctx)
+		if derr != nil {
+			return out, derr
+		}
+		prefix = discovered
+	}
+
+	loginDoc, err := c.loginDocument(ctx, prefix, user, password)
 	if err != nil {
 		return out, err
 	}
@@ -889,14 +916,21 @@ func (c *Client) fetchSections(ctx context.Context, user, password string, queri
 	envs := make([]responseEnvelope, 0, len(queries))
 	var wcdErr error
 	for _, sq := range queries {
-		u := *c.base
-		u.Path = "/wcd"
-		u.RawQuery = sq.query
 		maxBytes := sq.maxBytes
 		if maxBytes <= 0 {
 			maxBytes = MaxDocumentBytes
 		}
-		doc, err := c.getWithCap(ctx, u.String(), "GET /wcd", maxBytes)
+		u := *c.base
+		redacted := "GET /wcd"
+		if c.cfg.CBS {
+			u.Path = prefix + cbsWCDFile
+			u.RawQuery = sq.query
+			redacted = "GET cbs device/wcd"
+		} else {
+			u.Path = "/wcd"
+			u.RawQuery = sq.query
+		}
+		doc, err := c.getWithCap(ctx, u.String(), redacted, maxBytes)
 		if err != nil {
 			if sq.enrichmentOnly && errors.Is(err, errDocumentTooLarge) {
 				out.dropped[sq.query] = true
@@ -924,7 +958,7 @@ func (c *Client) fetchSections(ctx context.Context, user, password string, queri
 	}
 	logoutCtx, logoutCancel := context.WithTimeout(context.WithoutCancel(parentCtx), timeout)
 	defer logoutCancel()
-	logoutErr := c.logout(logoutCtx)
+	logoutErr := c.logout(logoutCtx, prefix)
 	out.observedPin = c.ObservedPinSHA256()
 	if wcdErr != nil {
 		return out, wcdErr
@@ -960,8 +994,14 @@ func interfacesFromEnvelope(env responseEnvelope) []Interface {
 
 // logout releases the device session. It is best-effort by policy: callers
 // always attempt it, and Read reports the outcome via Result.LoggedOut.
-func (c *Client) logout(ctx context.Context) error {
-	doc, err := c.get(ctx, c.systemURL("logout", "", ""), "GET /System.xml?action=logout")
+func (c *Client) logout(ctx context.Context, prefix string) error {
+	fullURL := c.systemURL("logout", "", "")
+	redacted := "GET /System.xml?action=logout"
+	if c.cfg.CBS {
+		fullURL = c.deviceURL(prefix, cbsSystemFile, "action=logout")
+		redacted = "GET cbs system.xml?action=logout"
+	}
+	doc, err := c.get(ctx, fullURL, redacted)
 	if err != nil {
 		return err
 	}
@@ -971,8 +1011,8 @@ func (c *Client) logout(ctx context.Context) error {
 	return nil
 }
 
-// systemURL builds the /System.xml URL for an action. Credentials ride in
-// the query string only; error paths use redacted labels, never this URL.
+// systemURL builds the C1200 /System.xml URL for an action. Credentials ride
+// in the query string only; error paths use redacted labels, never this URL.
 func (c *Client) systemURL(action, user, password string) string {
 	u := *c.base
 	u.Path = "/System.xml"
@@ -986,17 +1026,214 @@ func (c *Client) systemURL(action, user, password string) string {
 	return u.String()
 }
 
+// deviceURL builds one CBS or C1200 request URL. CBS paths carry the session
+// path prefix discovered from GET /; the C1200 file paths are root-relative.
+func (c *Client) deviceURL(prefix, file, rawQuery string) string {
+	u := *c.base
+	u.Path = file
+	if c.cfg.CBS {
+		u.Path = prefix + file
+	}
+	u.RawQuery = rawQuery
+	return u.String()
+}
+
+// cbsPrefix discovers the CBS session path prefix from the device's root
+// redirect (e.g. /cs7358a286/cbs/config/log_off_page.htm). It is cached for
+// the lifetime of the one-target client and fails closed on any other shape.
+func (c *Client) cbsPrefix(ctx context.Context) (string, error) {
+	c.pathMu.Lock()
+	defer c.pathMu.Unlock()
+	if c.prefix != "" {
+		return c.prefix, nil
+	}
+	root := c.base.String() + "/"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, root, nil)
+	if err != nil {
+		return "", errors.New("cbs: invalid root request")
+	}
+	resp, err := c.http.Transport.RoundTrip(req)
+	if err != nil {
+		return "", sanitizeTransportError(err, "GET /")
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
+	if resp.StatusCode < 300 || resp.StatusCode > 399 {
+		return "", errors.New("cbs: expected session path redirect")
+	}
+	location := strings.TrimSpace(resp.Header.Get("Location"))
+	if location == "" {
+		return "", errors.New("cbs: missing session path redirect")
+	}
+	ref, err := url.Parse(location)
+	if err != nil {
+		return "", errors.New("cbs: invalid session path redirect")
+	}
+	baseRoot := *c.base
+	baseRoot.Path = "/"
+	resolved := baseRoot.ResolveReference(ref)
+	if resolved.Scheme != c.base.Scheme || !strings.EqualFold(resolved.Host, c.base.Host) ||
+		resolved.User != nil || resolved.RawQuery != "" || resolved.Fragment != "" {
+		return "", errors.New("cbs: session path redirect leaves the target origin")
+	}
+	parts := strings.Split(strings.TrimPrefix(resolved.Path, "/"), "/")
+	if len(parts) != 4 || len(parts[0]) != 10 || !strings.HasPrefix(parts[0], "cs") ||
+		parts[1] != "cbs" || parts[2] != "config" ||
+		!strings.EqualFold(parts[3], cbsMetadataFile) {
+		return "", errors.New("cbs: unrecognized session path redirect")
+	}
+	for _, r := range parts[0][2:] {
+		if !strings.ContainsRune("0123456789abcdef", r) {
+			return "", errors.New("cbs: unrecognized session path redirect")
+		}
+	}
+	c.prefix = "/" + parts[0] + "/cbs/config"
+	return c.prefix, nil
+}
+
+// loginDocument performs the C1200 plaintext login or the CBS encrypted login.
+func (c *Client) loginDocument(ctx context.Context, prefix, user, password string) ([]byte, error) {
+	if !c.cfg.CBS {
+		return c.get(ctx, c.systemURL("login", user, password), "GET /System.xml?action=login")
+	}
+	return c.loginCBS(ctx, prefix, user, password)
+}
+
+// loginCBS implements the CBS250/350 login handshake: read EncryptionSetting
+// (RSA public key + per-session token), encrypt the exact user/password/token
+// query string when enabled, then capture the sessionID response header as a
+// cookie. No credential value appears in errors or logs.
+func (c *Client) loginCBS(ctx context.Context, prefix, user, password string) ([]byte, error) {
+	// Drop any cookies left by an earlier read so a reused client can never
+	// present a stale CBS session as a successful login.
+	c.http.Jar.SetCookies(c.base, []*http.Cookie{
+		{Name: "sessionID", Path: "/", MaxAge: -1},
+		{Name: "userStatus", Path: "/", MaxAge: -1},
+		{Name: "app", Path: "/", MaxAge: -1},
+	})
+	encURL := c.deviceURL(prefix, cbsWCDFile, "{EncryptionSetting}")
+	encDoc, err := c.getWithCap(ctx, encURL, "GET cbs device/wcd?{EncryptionSetting}", MaxDocumentBytes)
+	if err != nil {
+		return nil, err
+	}
+	encEnv, present, err := parseDocument(encDoc)
+	if err != nil {
+		return nil, fmt.Errorf("cbs: encryption setting: %w", err)
+	}
+	if !present || encEnv.Device == nil || encEnv.Device.EncryptionSetting == nil {
+		return nil, errors.New("cbs: encryption setting missing")
+	}
+	enc := encEnv.Device.EncryptionSetting
+	var query string
+	if strings.TrimSpace(enc.PasswEncryptEnable) == "1" {
+		pub, err := parseCBSPublicKey(enc.RSAPublicKey)
+		if err != nil {
+			return nil, errors.New("cbs: invalid encryption public key")
+		}
+		token := strings.TrimSpace(enc.LoginToken)
+		if token == "" || len(token) > 256 {
+			return nil, errors.New("cbs: invalid login token")
+		}
+		plain := "user=" + cbsQueryEscape(user) + "&password=" + cbsQueryEscape(password) +
+			"&ssd=true&token=" + token + "&"
+		encrypted, err := rsa.EncryptPKCS1v15(rand.Reader, pub, []byte(plain))
+		if err != nil {
+			return nil, errors.New("cbs: credential encryption failed")
+		}
+		query = "action=login&cred=" + hex.EncodeToString(encrypted)
+	} else {
+		query = "action=login&user=" + cbsQueryEscape(user) + "&password=" + cbsQueryEscape(password) + "&ssd=true&"
+	}
+	loginURL := c.deviceURL(prefix, cbsSystemFile, query)
+	headers, doc, err := c.getResponse(ctx, loginURL, "GET cbs system.xml?action=login", MaxDocumentBytes)
+	if err != nil {
+		return nil, err
+	}
+	env, _, err := parseDocument(doc)
+	if err != nil {
+		return nil, fmt.Errorf("cbs: login: %w", err)
+	}
+	if strings.TrimSpace(env.Status.Code) != "0" {
+		return nil, errors.New("cbs: login: unexpected status")
+	}
+	sid := strings.TrimSpace(headers.Get("sessionID"))
+	if len(sid) > 256 {
+		return nil, errors.New("cbs: login: invalid session")
+	}
+	if sid != "" {
+		c.http.Jar.SetCookies(c.base, []*http.Cookie{
+			{Name: "sessionID", Value: sid, Path: "/"},
+			{Name: "userStatus", Value: "ok", Path: "/"},
+			{Name: "app", Value: "switch", Path: "/"},
+		})
+	}
+	if len(c.http.Jar.Cookies(c.base)) == 0 {
+		return nil, errors.New("cbs: login: no session cookie")
+	}
+	return doc, nil
+}
+
+// cbsQueryEscape matches the CBS login page's createQueryUserName: only
+// #, %, & and + are percent-encoded; the other punctuation is literal (the
+// JavaScript escape sequences for those characters evaluate to themselves).
+func cbsQueryEscape(value string) string {
+	var b strings.Builder
+	b.Grow(len(value))
+	for _, r := range value {
+		switch r {
+		case '#':
+			b.WriteString("%23")
+		case '%':
+			b.WriteString("%25")
+		case '&':
+			b.WriteString("%26")
+		case '+':
+			b.WriteString("%2B")
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// parseCBSPublicKey parses the PEM-looking RSA public key returned by the
+// CBS EncryptionSetting section. It accepts PKCS#1 (the observed shape) and
+// PKIX. Key sizes are bounded to the practical 1024..4096-bit range.
+func parseCBSPublicKey(raw string) (*rsa.PublicKey, error) {
+	lines := strings.Split(strings.TrimSpace(raw), "\n")
+	body := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "-----") {
+			continue
+		}
+		body = append(body, line)
+	}
+	der, err := base64.StdEncoding.DecodeString(strings.Join(body, ""))
+	if err != nil {
+		return nil, err
+	}
+	var pub *rsa.PublicKey
+	if key, err := x509.ParsePKCS1PublicKey(der); err == nil {
+		pub = key
+	} else if generic, err := x509.ParsePKIXPublicKey(der); err == nil {
+		pub, _ = generic.(*rsa.PublicKey)
+	}
+	if pub == nil || pub.N == nil || pub.E < 3 || pub.N.BitLen() < 1024 || pub.N.BitLen() > 4096 {
+		return nil, errors.New("cbs: unusable encryption public key")
+	}
+	return pub, nil
+}
+
 // get performs one GET under the standard document cap with sanitized
 // errors. redacted names the request for errors without credentials.
 func (c *Client) get(ctx context.Context, fullURL, redacted string) ([]byte, error) {
 	return c.getWithCap(ctx, fullURL, redacted, MaxDocumentBytes)
 }
 
-// getWithCap performs one GET buffering at most maxBytes+1 bytes (never
-// more: the cap is enforced while reading, not after), so an oversize
-// neighbor view cannot force an unbounded allocation. Oversize errors
-// wrap errDocumentTooLarge.
-func (c *Client) getWithCap(ctx context.Context, fullURL, redacted string, maxBytes int) ([]byte, error) {
+// getResponse performs one GET and returns response headers plus a body
+// capped at maxBytes+1 bytes. Errors never include the request URL.
+func (c *Client) getResponse(ctx context.Context, fullURL, redacted string, maxBytes int) (http.Header, []byte, error) {
 	if maxBytes <= 0 {
 		maxBytes = MaxDocumentBytes
 	}
@@ -1005,26 +1242,35 @@ func (c *Client) getWithCap(ctx context.Context, fullURL, redacted string, maxBy
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("c1200: %s: %v", redacted, err)
+		return nil, nil, fmt.Errorf("c1200: %s: %v", redacted, err)
 	}
 	req.Header.Set("Accept", "application/xml")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, sanitizeTransportError(err, redacted)
+		return nil, nil, sanitizeTransportError(err, redacted)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("c1200: %s: unexpected status %s", redacted, resp.Status)
+		return nil, nil, fmt.Errorf("c1200: %s: unexpected status %s", redacted, resp.Status)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
 	if err != nil {
-		return nil, fmt.Errorf("c1200: %s: read failed: %v", redacted, err)
+		return nil, nil, fmt.Errorf("c1200: %s: read failed: %v", redacted, err)
 	}
 	if len(body) > maxBytes {
-		return nil, fmt.Errorf("c1200: %s: document exceeds %d bytes: %w", redacted, maxBytes, errDocumentTooLarge)
+		return nil, nil, fmt.Errorf("c1200: %s: document exceeds %d bytes: %w", redacted, maxBytes, errDocumentTooLarge)
 	}
-	return body, nil
+	return resp.Header.Clone(), body, nil
+}
+
+// getWithCap performs one GET buffering at most maxBytes+1 bytes (never
+// more: the cap is enforced while reading, not after), so an oversize
+// neighbor view cannot force an unbounded allocation. Oversize errors
+// wrap errDocumentTooLarge.
+func (c *Client) getWithCap(ctx context.Context, fullURL, redacted string, maxBytes int) ([]byte, error) {
+	_, body, err := c.getResponse(ctx, fullURL, redacted, maxBytes)
+	return body, err
 }
 
 // sanitizeTransportError strips any credential-bearing URL the http stack
@@ -1062,10 +1308,18 @@ type deviceConfig struct {
 	VLANs               []vlanEntry          `xml:"VLANInterfaceISList>Entry"`
 	IPv4List            ipv4InterfaceList    `xml:"IPv4InterfaceList"`
 	SystemGlobalSetting *systemGlobalSetting `xml:"SystemGlobalSetting"`
+	EncryptionSetting   *encryptionSetting   `xml:"EncryptionSetting"`
 	FullInterfaceList   *fullInterfaceList   `xml:"FullInterfaceList"`
 	LLDPMEDNeighborList *lldpNeighborList    `xml:"LLDPMEDNeighborList"`
 	CDPNeighborList     *cdpNeighborList     `xml:"CDPNeighborList"`
 	ARPList             *arpNeighborList     `xml:"ARPList"`
+}
+
+// encryptionSetting is the pre-login CBS EncryptionSetting view.
+type encryptionSetting struct {
+	PasswEncryptEnable string `xml:"passwEncryptEnable"`
+	RSAPublicKey       string `xml:"rsaPublicKey"`
+	LoginToken         string `xml:"loginToken"`
 }
 
 // systemGlobalSetting mirrors DeviceConfiguration.SystemGlobalSetting
