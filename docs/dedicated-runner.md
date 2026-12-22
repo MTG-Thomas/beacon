@@ -9,6 +9,18 @@ The Windows launcher supplies only two canonical, nonzero, lowercase UUIDs.
 c1200read.exe --runner --profile <profile> --request-id <request-id>
 ```
 
+A host schedule can start the collector instead, with no launcher passing a
+request:
+
+```text
+c1200read.exe --runner --profile <profile> --next
+```
+
+It asks the exchange for this profile's open request every ten seconds for up to
+140 seconds, collects once, and exits. Start it just after each coordinator slot
+as SYSTEM, from a task that ignores a second instance. The collector checks its
+own image against the profile, so protect its folder as described below.
+
 ## Installation and trust
 
 Build the collector from a reviewed commit. Record its SHA-256 digest
@@ -51,6 +63,13 @@ fields. With profile secret S, profile P and request ID J, derive keys as
 `mac` is lowercase hex of `H(proofKey, P, op, payload)`, using purpose
 `proof`.
 
+0. **Next (host schedule only).** The process knows no request yet. It sends op
+   `next` with a fresh random UUID as both `request_id` and `payload`. The `mac`
+   is `H(H(S, "beacon.runner/v1", "next", P), P, "next", payload)`. The result
+   echoes `request_id` with `status=idle`, or `status=ready` and the open
+   request as `job`. This reveals a request ID and grants nothing: Start must
+   still prove the secret for that request. Only offer a request that has not
+   been started and can still be granted.
 1. **Start.** Generate a new RSA-3072 key with exponent 65537 in memory.
    For op `start`, encode a JSON object containing the public `modulus`
    (384 bytes), `ip`, `target_id`, `pin_sha256`, `collector_sha256` and

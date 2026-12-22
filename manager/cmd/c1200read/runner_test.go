@@ -41,6 +41,9 @@ func TestRunnerArguments(t *testing.T) {
 		{"--runner", "--profile", labProfile, "--request-id", labRequest, "--snapshot"},
 		{"--runner", "--profile", labProfile, "--request-id", labRequest, "--base-url", "https://192.0.2.1"},
 		{"--runner", "--profile", labProfile, "--request-id", strings.ToUpper(labRequest)},
+		{"--runner", "--profile", labProfile, "--next", labRequest},
+		{"--runner", "--profile", "../bad", "--next"},
+		{"--runner", "--profile", labProfile, "--next", "--snapshot"},
 	} {
 		var out bytes.Buffer
 		if err := run(args, &out); err == nil || out.Len() != 0 {
@@ -380,5 +383,58 @@ func TestRunnerFailedCollection(t *testing.T) {
 	defer lab.mu.Unlock()
 	if count != 1 || lab.finishes != 1 || string(lab.plain) != `{"error":"collection_failed"}` {
 		t.Fatal("incorrect failure report")
+	}
+}
+
+func TestNextFindsOnlyAnOpenRequest(t *testing.T) {
+	secret := bytes.Repeat([]byte{5}, 32)
+	ready := map[string]any{"status": "ready", "job": labRequest}
+	idle := map[string]any{"status": "idle"}
+	for name, tc := range map[string]struct {
+		answers []map[string]any // nil is a refusal; the last answer repeats
+		want    string
+		err     error
+	}{
+		"waits for the slot":     {[]map[string]any{nil, idle, ready}, labRequest, nil},
+		"stays idle":             {[]map[string]any{idle}, "", errIdle},
+		"reports a refusal":      {[]map[string]any{nil}, "", errExchange},
+		"rejects a bad job":      {[]map[string]any{{"status": "ready", "job": "../x"}}, "", errExchange},
+		"rejects an extra field": {[]map[string]any{{"status": "idle", "run": "x"}}, "", errExchange},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var mu sync.Mutex
+			seen := map[string]bool{}
+			calls := 0
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				var m map[string]string
+				if json.NewDecoder(r.Body).Decode(&m) != nil || len(m) != 5 || m["op"] != "next" || m["profile"] != labProfile || m["payload"] != m["request_id"] || !validUUID(m["request_id"]) || seen[m["request_id"]] {
+					t.Error("wire envelope")
+				}
+				seen[m["request_id"]] = true
+				key := labMAC(secret, "beacon.runner/v1\nnext\n"+labProfile)
+				if m["mac"] != hex.EncodeToString(labMAC(key, labProfile+"\nnext\n"+m["request_id"])) {
+					t.Error("request MAC")
+				}
+				answer := tc.answers[min(calls, len(tc.answers)-1)]
+				calls++
+				if answer == nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				result := map[string]any{"request_id": m["request_id"]}
+				for k, v := range answer {
+					result[k] = v
+				}
+				json.NewEncoder(w).Encode(map[string]any{"status": "Success", "result": result})
+			}))
+			defer server.Close()
+			r := runner{profile: labProfile, client: server.Client(), cfg: runnerConfig{endpoint: server.URL, apiKey: "synthetic", secret: secret}}
+			got, err := r.next(t.Context(), 300*time.Millisecond, 5*time.Millisecond)
+			if got != tc.want || err != tc.err {
+				t.Fatalf("got %q, %v", got, err)
+			}
+		})
 	}
 }
