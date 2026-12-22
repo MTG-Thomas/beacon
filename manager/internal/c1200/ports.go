@@ -29,12 +29,18 @@ type PortResult struct {
 // ReadPorts collects a single, pinned snapshot in one login. Even when the
 // device returns complete tables, logout failure invalidates the whole read.
 func (c *Client) ReadPorts(ctx context.Context, user, password string) (PortResult, error) {
+	if err := c.rejectSG("ReadPorts"); err != nil {
+		return PortResult{}, err
+	}
 	return c.readPorts(ctx, user, password, 2)
 }
 
 // ReadInterfaceDetails adds the routed VLAN table in the same authenticated session.
 // Keep the v2 query sequence and output unchanged for retained assignments.
 func (c *Client) ReadInterfaceDetails(ctx context.Context, user, password string) (PortResult, error) {
+	if err := c.rejectSG("ReadInterfaceDetails"); err != nil {
+		return PortResult{}, err
+	}
 	return c.readPorts(ctx, user, password, 3)
 }
 

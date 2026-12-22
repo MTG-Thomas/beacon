@@ -168,6 +168,10 @@ type Config struct {
 	// prefix comes from GET / and credentials use the encrypted login
 	// handshake. The zero value keeps the C1200 wire contract unchanged.
 	CBS bool
+	// SG selects the Cisco SG300 XML dialect: a two-hop session path
+	// discovery, encrypted login without a login token, lowercase wcd views
+	// and the SG300 port table. Mutually exclusive with CBS.
+	SG bool
 }
 
 // Client is one pinned, cookie-holding C1200 reader. It is safe for
@@ -224,6 +228,9 @@ func parseBaseURL(raw string) (*url.URL, error) {
 }
 
 func newClient(cfg Config) (*Client, error) {
+	if cfg.CBS && cfg.SG {
+		return nil, errors.New("c1200: CBS and SG300 dialects are mutually exclusive")
+	}
 	base, err := parseBaseURL(cfg.BaseURL)
 	if err != nil {
 		return nil, err
@@ -264,6 +271,16 @@ func newClient(cfg Config) (*Client, error) {
 	tlsCfg := &tls.Config{
 		InsecureSkipVerify:    true, //nolint:gosec // pin verification replaces WebPKI; see above.
 		VerifyPeerCertificate: c.verifyPin,
+	}
+	if cfg.SG {
+		// SG300 firmware 1.4.2.4 offers only TLS 1.2 RSA key exchange.
+		// Go's default cipher list excludes that family, so name the two
+		// AES-GCM suites explicitly while preserving exact leaf pinning.
+		tlsCfg.MinVersion = tls.VersionTLS12
+		tlsCfg.CipherSuites = []uint16{
+			tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
+			tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
+		}
 	}
 	tr := &http.Transport{
 		Proxy:                 nil, // no proxy: one explicit target only.
@@ -430,6 +447,9 @@ type NeighborResult struct {
 // the section reader below.
 func (c *Client) Read(ctx context.Context, user, password string) (Result, error) {
 	var res Result
+	if err := c.rejectSG("Read"); err != nil {
+		return res, err
+	}
 	res.TargetID = c.cfg.TargetID
 	res.BaseURL = c.base.Redacted()
 	sec, err := c.fetchSections(ctx, user, password, []sectionQuery{{query: wcdQuery, maxBytes: MaxDocumentBytes}})
@@ -457,7 +477,11 @@ func (c *Client) ReadSystem(ctx context.Context, user, password string) (SystemR
 	var res SystemResult
 	res.TargetID = c.cfg.TargetID
 	res.BaseURL = c.base.Redacted()
-	sec, err := c.fetchSections(ctx, user, password, []sectionQuery{{query: wcdSystemQuery, maxBytes: MaxDocumentBytes}})
+	query := wcdSystemQuery
+	if c.cfg.SG {
+		query = sgSystemQuery
+	}
+	sec, err := c.fetchSections(ctx, user, password, []sectionQuery{{query: query, maxBytes: MaxDocumentBytes}})
 	res.ObservedPinSHA256 = sec.observedPin
 	if !sec.usable {
 		return res, err
@@ -483,6 +507,9 @@ func (c *Client) ReadSystem(ctx context.Context, user, password string) (SystemR
 // every entry to an interface inventory observation.
 func (c *Client) ReadInterfaces(ctx context.Context, user, password string) (InterfaceResult, error) {
 	var res InterfaceResult
+	if err := c.rejectSG("ReadInterfaces"); err != nil {
+		return res, err
+	}
 	res.TargetID = c.cfg.TargetID
 	res.BaseURL = c.base.Redacted()
 	sec, err := c.fetchSections(ctx, user, password, []sectionQuery{{query: wcdFullInterfaceQuery, maxBytes: MaxDocumentBytes}})
@@ -516,6 +543,9 @@ func (c *Client) ReadInterfaces(ctx context.Context, user, password string) (Int
 // accept up to MaxNeighborDocumentBytes.
 func (c *Client) ReadNeighbors(ctx context.Context, user, password string) (NeighborResult, error) {
 	var res NeighborResult
+	if err := c.rejectSG("ReadNeighbors"); err != nil {
+		return res, err
+	}
 	res.TargetID = c.cfg.TargetID
 	res.BaseURL = c.base.Redacted()
 	sec, err := c.fetchSections(ctx, user, password, neighborSectionQueries())
@@ -570,6 +600,9 @@ type AllResult struct {
 // fails, exactly as in the single-view reads.
 func (c *Client) ReadAll(ctx context.Context, user, password string) (AllResult, error) {
 	var res AllResult
+	if err := c.rejectSG("ReadAll"); err != nil {
+		return res, err
+	}
 	res.TargetID = c.cfg.TargetID
 	res.BaseURL = c.base.Redacted()
 	queries := []sectionQuery{
@@ -904,14 +937,22 @@ func (c *Client) fetchSections(ctx context.Context, user, password string, queri
 			return out, derr
 		}
 		prefix = discovered
+	} else if c.cfg.SG {
+		discovered, derr := c.sgPrefix(ctx)
+		if derr != nil {
+			return out, derr
+		}
+		prefix = discovered
 	}
 
 	loginDoc, err := c.loginDocument(ctx, prefix, user, password)
 	if err != nil {
 		return out, err
 	}
-	if _, _, err := parseDocument(loginDoc); err != nil {
-		return out, fmt.Errorf("c1200: login: %w", err)
+	if !c.cfg.SG {
+		if _, _, err := parseDocument(loginDoc); err != nil {
+			return out, fmt.Errorf("c1200: login: %w", err)
+		}
 	}
 	envs := make([]responseEnvelope, 0, len(queries))
 	var wcdErr error
@@ -926,6 +967,10 @@ func (c *Client) fetchSections(ctx context.Context, user, password string, queri
 			u.Path = prefix + cbsWCDFile
 			u.RawQuery = sq.query
 			redacted = "GET cbs device/wcd"
+		} else if c.cfg.SG {
+			u.Path = prefix + sgWCDFile
+			u.RawQuery = sq.query
+			redacted = "GET sg wcd"
 		} else {
 			u.Path = "/wcd"
 			u.RawQuery = sq.query
@@ -1000,6 +1045,9 @@ func (c *Client) logout(ctx context.Context, prefix string) error {
 	if c.cfg.CBS {
 		fullURL = c.deviceURL(prefix, cbsSystemFile, "action=logout")
 		redacted = "GET cbs system.xml?action=logout"
+	} else if c.cfg.SG {
+		fullURL = c.deviceURL(prefix, sgSystemFile, "action=logout")
+		redacted = "GET sg System.xml?action=logout"
 	}
 	doc, err := c.get(ctx, fullURL, redacted)
 	if err != nil {
@@ -1026,12 +1074,13 @@ func (c *Client) systemURL(action, user, password string) string {
 	return u.String()
 }
 
-// deviceURL builds one CBS or C1200 request URL. CBS paths carry the session
-// path prefix discovered from GET /; the C1200 file paths are root-relative.
+// deviceURL builds one CBS, SG300 or C1200 request URL. CBS and SG300 paths
+// carry the session path prefix discovered from GET /; C1200 file paths are
+// root-relative.
 func (c *Client) deviceURL(prefix, file, rawQuery string) string {
 	u := *c.base
 	u.Path = file
-	if c.cfg.CBS {
+	if c.cfg.CBS || c.cfg.SG {
 		u.Path = prefix + file
 	}
 	u.RawQuery = rawQuery
@@ -1091,8 +1140,12 @@ func (c *Client) cbsPrefix(ctx context.Context) (string, error) {
 	return c.prefix, nil
 }
 
-// loginDocument performs the C1200 plaintext login or the CBS encrypted login.
+// loginDocument performs the C1200 plaintext login or the CBS/SG300
+// encrypted login handshake.
 func (c *Client) loginDocument(ctx context.Context, prefix, user, password string) ([]byte, error) {
+	if c.cfg.SG {
+		return c.loginSG(ctx, prefix, user, password)
+	}
 	if !c.cfg.CBS {
 		return c.get(ctx, c.systemURL("login", user, password), "GET /System.xml?action=login")
 	}
@@ -1297,8 +1350,9 @@ type responseEnvelope struct {
 }
 
 type actionStatus struct {
-	Code    string `xml:"statusCode"`
-	Message string `xml:"statusMessage"`
+	Code         string `xml:"statusCode"`
+	StatusString string `xml:"statusString"`
+	Message      string `xml:"statusMessage"`
 }
 
 type deviceConfig struct {
@@ -1309,6 +1363,7 @@ type deviceConfig struct {
 	IPv4List            ipv4InterfaceList    `xml:"IPv4InterfaceList"`
 	SystemGlobalSetting *systemGlobalSetting `xml:"SystemGlobalSetting"`
 	EncryptionSetting   *encryptionSetting   `xml:"EncryptionSetting"`
+	SGPorts             *sgPortsView         `xml:"Ports"`
 	FullInterfaceList   *fullInterfaceList   `xml:"FullInterfaceList"`
 	LLDPMEDNeighborList *lldpNeighborList    `xml:"LLDPMEDNeighborList"`
 	CDPNeighborList     *cdpNeighborList     `xml:"CDPNeighborList"`

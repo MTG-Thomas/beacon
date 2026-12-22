@@ -175,7 +175,7 @@
 <div><dt>Assigned model</dt><dd class="mono">{{.Model}}</dd></div>
 <div><dt>Assigned serial</dt><dd class="mono">{{.Serial}}</dd></div>
 <div><dt>Identity</dt><dd>{{template "fleet-identity" .}}</dd></div>
-<div><dt>Collection</dt><dd>{{if eq .Protocol "direct"}}Direct claim{{else if eq .Protocol "snmpv2c"}}SNMPv2c{{else if eq .Protocol "c1200-xml"}}C1200 XML{{else if eq .Protocol "cbs-xml"}}CBS XML{{else}}Unknown{{end}}</dd></div>
+<div><dt>Collection</dt><dd>{{if eq .Protocol "direct"}}Direct claim{{else if eq .Protocol "snmpv2c"}}SNMPv2c{{else if eq .Protocol "c1200-xml"}}C1200 XML{{else if eq .Protocol "cbs-xml"}}CBS XML{{else if eq .Protocol "sg-xml"}}SG300 XML{{else}}Unknown{{end}}</dd></div>
 
 </dl>
 <div class="fleet-columns">

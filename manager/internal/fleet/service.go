@@ -63,7 +63,7 @@ func (s Sample) Inventory(d Device) inventory.Observation {
 		Health: inventory.HealthOK, LastSeen: s.ObservedAt, SchemaVersion: "v1", Source: d.Protocol,
 		Labels: map[string]string{"site": d.Site, "identity": "unverified"},
 	}
-	if d.Protocol == "c1200-xml" || d.Protocol == "cbs-xml" {
+	if d.Protocol == "c1200-xml" || d.Protocol == "cbs-xml" || d.Protocol == "sg-xml" {
 		o.Model = d.Model
 		o.Labels["identity"] = "matched"
 		o.Labels["serial"] = d.Serial
@@ -92,7 +92,7 @@ func (s *Service) Fleet(ctx context.Context, org string, detail Key) ([]Device, 
 		if v, ok := samples[key]; ok && d.Protocol != "direct" {
 			d.ObservedAt = v.ObservedAt
 			d.Name, d.Firmware, d.Ports = v.Name, v.Firmware, v.Ports
-			d.Verified = d.Protocol == "c1200-xml" || d.Protocol == "cbs-xml"
+			d.Verified = d.Protocol == "c1200-xml" || d.Protocol == "cbs-xml" || d.Protocol == "sg-xml"
 			d.Status = "fresh"
 			if now.Sub(v.ObservedAt) > freshness {
 				d.Status = "stale"
@@ -143,7 +143,7 @@ func freshEnvelope(raw []byte, now time.Time) (envelope, bool) {
 func ValidDelivery(raw []byte, now time.Time) bool {
 	e, ok := freshEnvelope(raw, now)
 	return ok && idPattern.MatchString(e.TargetID) && validAddress(e.Target) &&
-		(e.Protocol == "c1200-xml" || e.Protocol == "cbs-xml" || e.Protocol == "snmpv2c") &&
+		(e.Protocol == "c1200-xml" || e.Protocol == "cbs-xml" || e.Protocol == "sg-xml" || e.Protocol == "snmpv2c") &&
 		len(e.Fields) > 2 && e.Fields[0] == '{'
 }
 
@@ -162,7 +162,7 @@ func parseSample(e envelope, d Device) (Sample, bool) {
 		}
 		// sysDescr is arbitrary device text. Do not retain it.
 		s.Name, s.ObjectID, s.UptimeTicks = f.Name, f.ObjectID, f.Uptime
-	case "c1200-xml", "cbs-xml":
+	case "c1200-xml", "cbs-xml", "sg-xml":
 		var f struct {
 			Name     string `json:"name"`
 			Serial   string `json:"serial"`
