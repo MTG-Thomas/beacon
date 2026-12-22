@@ -24,6 +24,14 @@ import (
 var (
 	errExchange = errors.New("runner exchange rejected")
 	errNoAck    = errors.New("runner acknowledgement unconfirmed")
+	errIdle     = errors.New("no reading was requested")
+)
+
+// A host schedule starts just after the coordinator's slot. Keep asking until
+// the coordinator can no longer grant that slot, then leave it to the next one.
+const (
+	nextWindow   = 140 * time.Second
+	nextInterval = 10 * time.Second
 )
 
 type runner struct {
@@ -146,6 +154,55 @@ func (r *runner) send(ctx context.Context, data []byte, start bool) (fields, err
 		return result, err
 	}
 	return nil, errNoAck
+}
+
+func newUUID() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", errExchange
+	}
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	h := hex.EncodeToString(b)
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:], nil
+}
+
+// next asks which request is open for this profile. The answer grants nothing:
+// start still has to prove the same profile secret for that exact request.
+func (r *runner) next(ctx context.Context, window, interval time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, window)
+	defer cancel()
+	key := mac(r.cfg.secret, "beacon.runner/v1", "next", r.profile)
+	last := errIdle
+	for {
+		nonce, err := newUUID()
+		if err != nil {
+			return "", err
+		}
+		ask := *r
+		ask.request = nonce
+		data, _ := json.Marshal(map[string]string{
+			"profile": r.profile, "request_id": nonce, "op": "next", "payload": nonce,
+			"mac": hex.EncodeToString(mac(key, r.profile, "next", nonce)),
+		})
+		result, err := ask.exchange(ctx, data)
+		switch {
+		case err == nil && len(result) == 3 && result.text("status") == "ready" && validUUID(result.text("job")):
+			return result.text("job"), nil
+		case err == nil && len(result) == 2 && result.text("status") == "idle":
+			last = errIdle
+		case err == nil:
+			return "", errExchange
+		case ctx.Err() == nil:
+			last = err
+		}
+		// A refusal can clear within the window, for example while the
+		// coordinator creates the slot. It is never answered with a login.
+		select {
+		case <-ctx.Done():
+			return "", last
+		case <-time.After(interval):
+		}
+	}
 }
 
 type grant struct {

@@ -32,14 +32,20 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "--runner" {
-		if len(args) != 5 || args[1] != "--profile" || args[3] != "--request-id" ||
-			!validUUID(args[2]) || !validUUID(args[4]) {
-			return fmt.Errorf("expected --runner --profile <uuid> --request-id <uuid>")
+		named := len(args) == 5 && args[3] == "--request-id" && validUUID(args[4])
+		next := len(args) == 4 && args[3] == "--next"
+		if !(named || next) || args[1] != "--profile" || !validUUID(args[2]) {
+			return fmt.Errorf("expected --runner --profile <uuid> and --request-id <uuid> or --next")
 		}
-		if err := runDedicated(args[2], args[4]); err != nil {
-			return fmt.Errorf("%s %w", args[4], err)
+		request := ""
+		if named {
+			request = args[4]
 		}
-		_, err := fmt.Fprintln(out, args[4], "accepted")
+		request, err := runDedicated(args[2], request)
+		if err != nil {
+			return fmt.Errorf("%s %w", request, err)
+		}
+		_, err = fmt.Fprintln(out, request, "accepted")
 		return err
 	}
 	fs := flag.NewFlagSet("c1200read", flag.ContinueOnError)
