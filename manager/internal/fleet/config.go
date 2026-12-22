@@ -52,6 +52,7 @@ var (
 	serialPattern   = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
 	modelPattern    = regexp.MustCompile("^[A-Z0-9][A-Z0-9-]{0,63}$")
 	pilotModel      = regexp.MustCompile("^C1200-[1-9][0-9]?[A-Z]{1,3}(-[A-Z])?-([1-9][0-9]?[A-Z]{1,2}|D)$")
+	cbsModel        = regexp.MustCompile("^(?:CBS(?:250|350)-[1-9][0-9]?[A-Z]{1,3}(?:-[A-Z])?-(?:[1-9][0-9]?[A-Z]{1,2}|D)|CBS350-(?:8XT|12XS|12XT|16XTS|24XS|24XT|24XTS))$")
 	firmwarePattern = regexp.MustCompile("^[0-9]{1,5}([.][0-9]{1,5}){2,3}$")
 	errJSON         = errors.New("fleet: invalid JSON document")
 )
@@ -131,6 +132,10 @@ func (c claim) valid() bool {
 		}
 	case "c1200-xml":
 		if !pilotModel.MatchString(c.Model) {
+			return false
+		}
+	case "cbs-xml":
+		if !cbsModel.MatchString(c.Model) {
 			return false
 		}
 	case "snmpv2c":

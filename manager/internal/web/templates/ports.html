@@ -74,7 +74,7 @@
 </section>
 {{end}}
 {{if .Legacy}}
-<p class="config-note">Reported status only.{{if eq .Protocol "c1200-xml"}} Earlier observations may reflect administrative settings even when the link is down.{{end}}</p>
+<p class="config-note">Reported status only.{{if or (eq .Protocol "c1200-xml") (eq .Protocol "cbs-xml")}} Earlier observations may reflect administrative settings even when the link is down.{{end}}</p>
 <ul class="fleet-ports">
 {{range .Legacy}}<li><b class="mono">{{.Name}}</b>{{template "port-state" .Status}}</li>{{end}}
 </ul>
