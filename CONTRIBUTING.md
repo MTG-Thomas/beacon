@@ -7,25 +7,36 @@ update [third-party notices](THIRD_PARTY_NOTICES.md) for dependencies.
 
 ## Verify a change
 
-The repository has three Go modules. Run the following from the root.
-Use Go 1.26.12 or later. Unset any live Beacon settings first. The
-database integration tests require a dedicated disposable PostgreSQL 17
-database. **Never** point `BEACON_PG_DSN` at a database with valuable data.
-Without it, the PostgreSQL tests skip.
+Use Go 1.26.12 or later. Run one command from the root, in any shell:
 
 ```sh
-go test ./contracts/...
-go -C manager test ./...
-go -C go-probe test ./...
-go vet ./contracts/...
-go -C manager vet ./...
-go -C go-probe vet ./...
-gofmt -l contracts manager go-probe
+go run ./tools/check
 ```
 
-On supported hosts repeat the test commands with `-race`. This requires
-a C toolchain for instrumentation. Production binaries build with
-`CGO_ENABLED=0`. Use the [local demo](docs/demo.md) for a visual check.
+It checks the format of the source, vets every package for Linux and Windows
+without cgo, as production builds do, runs all tests, and reports every
+failure together. Options:
+
+| Command | Purpose |
+| --- | --- |
+| `go run ./tools/check -fix` | Format the source first |
+| `go run ./tools/check -race` | Run the tests with the race detector |
+| `go run ./tools/check manager/internal/c1200` | Vet and test only these packages |
+| `go run ./tools/check manager/internal/c1200 -- -run TestPorts -count=1` | Pass flags to `go test` |
+
+Run `-race` for changes to concurrent code. It needs a C compiler: gcc on
+Linux, or [MSYS2](https://www.msys2.org) gcc on Windows, which the command
+finds without a `PATH` change.
+
+The command hides `BEACON_*` settings from the tests, so they cannot reach a
+live system. The database integration tests skip unless you pass `-postgres`
+with `BEACON_PG_DSN` set to a dedicated disposable PostgreSQL 17 database.
+**Never** point it at a database with valuable data.
+
+The repository has three Go modules: the root, `manager` and `go-probe`.
+`go.work` joins them, so plain Go commands also take paths from the root, for
+example `go test ./manager/internal/c1200`. `./...` at the root covers only
+the root module. Use the [local demo](docs/demo.md) for a visual check.
 
 Keep tests offline and deterministic. For protocol changes, start with
 a failing [contract](contracts/README.md), exercise both peers and retain
@@ -54,6 +65,13 @@ CGO_ENABLED=0 go -C manager build -trimpath \
   -ldflags "-X github.com/MTG-Thomas/beacon/manager/internal/web.sourceURL=$SOURCE_URL" \
   -o ../beacon ./cmd/beacon
 docker build --build-arg SOURCE_URL="$SOURCE_URL" -t beacon-manager:local manager
+```
+
+In PowerShell, set variables on their own line. `NAME=value command` fails there.
+
+```powershell
+$env:CGO_ENABLED = '0'
+go -C manager build -trimpath -ldflags "-X github.com/MTG-Thomas/beacon/manager/internal/web.sourceURL=$SOURCE_URL" -o ../beacon.exe ./cmd/beacon
 ```
 
 Keep site configuration, private keys, API tokens and database contents
