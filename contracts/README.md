@@ -13,9 +13,9 @@ endpoint. Never generate expected bytes by running the new encoder.
 | Signed API access and inventory pagination | [API tokens](apitoken), [inventory](inventory) |
 | C1200 XML, ports, VLAN interfaces, PoE | [XML inputs](../manager/internal/c1200/testdata), [snapshot expectations](../manager/cmd/c1200read/testdata) |
 
-Run `go test ./contracts/...` at the root. Also run the manager and
-probe suites in their own modules. They exercise the implementations against
-the shared relay vectors. Partial inventory polls must neither delete nodes
+Run `go run ./tools/check` at the root. It includes the manager and probe
+suites, which exercise the implementations against the shared relay vectors.
+Partial inventory polls must neither delete nodes
 nor mark a device offline.
 
 Synthetic interoperability checks do not establish support for an entire
