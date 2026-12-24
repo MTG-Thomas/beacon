@@ -5,7 +5,7 @@
 //	go run ./tools/check -fix                             format the source first
 //	go run ./tools/check -race                            add the race detector
 //	go run ./tools/check manager/internal/c1200           vet and test one package
-//	go run ./tools/check -race manager/internal/c1200 -- -run TestPorts -count=20
+//	go run ./tools/check -race manager/internal/c1200 -- -run TestPort -count=20
 //
 // Arguments after -- go to go test.
 package main
@@ -20,6 +20,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -77,18 +78,43 @@ func parse(args []string, out io.Writer) (options, error) {
 	if err := flags.Parse(args); err != nil {
 		return opts, err
 	}
-	for _, name := range flags.Args() {
-		opts.packages = append(opts.packages, pattern(name))
-	}
+	opts.packages = patterns(flags.Args())
 	return opts, nil
+}
+
+// patterns returns the packages to check. No name, or the root itself, means
+// all modules: a root pattern alone would silently skip two of the three.
+func patterns(names []string) []string {
+	var list []string
+	for _, name := range names {
+		if name = pattern(name); name == "./" || name == "./." || name == "./..." {
+			names = nil
+			break
+		}
+		list = append(list, name)
+	}
+	if len(names) == 0 {
+		list = nil
+		for _, dir := range sourceDirs {
+			list = append(list, "./"+dir+"/...")
+		}
+	}
+	return list
 }
 
 // pattern makes a path from the root a package pattern, so that
 // manager\internal\c1200 and ./manager/internal/c1200 mean the same. A folder
-// that holds packages but is none itself, such as manager, means all of them.
+// that holds packages but is none itself, such as manager, means all of them,
+// and a file means its package.
 func pattern(name string) string {
 	name = strings.TrimPrefix(strings.ReplaceAll(name, `\`, "/"), "./")
+	if strings.HasSuffix(name, ".go") {
+		name = path.Dir(name)
+	}
 	name = "./" + strings.TrimSuffix(name, "/")
+	if name == "./" || name == "./." {
+		return name
+	}
 	if strings.HasSuffix(name, "...") { // Windows ignores the dots and would find the folder
 		return name
 	}
@@ -104,21 +130,15 @@ func check(opts options, out io.Writer) error {
 	if _, err := os.Stat("go.work"); err != nil {
 		return errors.New("run this from the repository root")
 	}
-	if len(opts.packages) == 0 {
-		for _, dir := range sourceDirs {
-			opts.packages = append(opts.packages, "./"+dir+"/...")
-		}
-	}
 	env, removed := testEnv(os.Environ(), opts.postgres)
 	if len(removed) > 0 {
 		fmt.Fprintln(out, "ignored for the tests:", strings.Join(removed, ", "))
 	}
-	if opts.postgres && !slices.ContainsFunc(env, func(s string) bool { return strings.HasPrefix(s, "BEACON_PG_DSN=") }) {
+	if opts.postgres && strings.TrimSpace(os.Getenv("BEACON_PG_DSN")) == "" {
 		return errors.New("-postgres needs BEACON_PG_DSN, set to a disposable database")
 	}
 
-	test := append([]string{"test"}, opts.testArgs...)
-	testName := "test"
+	test, testName := []string{"test"}, "test"
 	if opts.race {
 		compiler, err := findCompiler(runtime.GOOS, os.Getenv, exec.LookPath)
 		if err != nil {
@@ -126,7 +146,7 @@ func check(opts options, out io.Writer) error {
 		}
 		test, testName = append(test, "-race"), "test -race"
 		// gcc finds its own assembler, linker and libraries through PATH.
-		env = append(env, "CGO_ENABLED=1", "CC="+compiler,
+		env = append(env, "CGO_ENABLED=1", `CC="`+compiler+`"`,
 			"PATH="+filepath.Dir(compiler)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
 	gates := []gate{{"format", func() (string, error) { return formatSource(sourceDirs, opts.fix) }}}
@@ -135,7 +155,13 @@ func check(opts options, out io.Writer) error {
 		vetEnv := append(slices.Clone(env), "GOOS="+system, "CGO_ENABLED=0")
 		gates = append(gates, gate{"vet " + system, goCommand(vetEnv, append([]string{"vet"}, opts.packages...))})
 	}
-	gates = append(gates, gate{testName, goCommand(env, append(test, opts.packages...))})
+	// The caller's flags come last, so they cannot swallow -race or a package.
+	test = append(append(test, opts.packages...), opts.testArgs...)
+	runTests := goCommand(env, test)
+	gates = append(gates, gate{testName, func() (string, error) {
+		output, err := runTests()
+		return testResult(output, err)
+	}})
 	if opts.fix { // the other gates must see the formatted files
 		first := gates[0].run
 		text, err := first()
@@ -183,15 +209,37 @@ func goCommand(env, args []string) func() (string, error) {
 		cmd := exec.Command("go", args...)
 		cmd.Env = env // the last value of a repeated name wins
 		output, err := cmd.CombinedOutput()
-		return failures(string(output)), err
+		return strings.ReplaceAll(string(output), "\r\n", "\n"), err
 	}
 }
 
-// failures drops the lines about packages that passed and keeps all others.
+// testResult fails a run in which no test ran, for example because -run matched
+// nothing. Go itself reports that as a success.
+func testResult(output string, err error) (string, error) {
+	ran, empty := false, false
+	for _, line := range strings.Split(output, "\n") {
+		if strings.HasPrefix(line, "ok  \t") {
+			none := strings.Contains(line, "[no tests to run]")
+			ran, empty = ran || !none, empty || none
+		}
+	}
+	text := failures(output)
+	switch {
+	case err != nil || ran:
+		return text, err
+	case empty:
+		return text, errors.New("no test ran: -run matched nothing in these packages")
+	}
+	return strings.TrimSpace(text + "\nno test files in these packages"), nil
+}
+
+// failures drops the lines about packages that passed, unless they report
+// coverage, and keeps all others.
 func failures(output string) string {
 	var kept []string
-	for _, line := range strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {
-		if strings.HasPrefix(line, "ok  \t") || strings.HasSuffix(line, "[no test files]") {
+	for _, line := range strings.Split(output, "\n") {
+		passed := strings.HasPrefix(line, "ok  \t") && !strings.Contains(line, "coverage: ")
+		if passed || strings.HasSuffix(line, "[no test files]") {
 			continue
 		}
 		kept = append(kept, line)
@@ -237,29 +285,29 @@ func formatSource(dirs []string, fix bool) (string, error) {
 	var report []string
 	unformatted := false
 	for _, dir := range dirs {
-		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-			if err != nil || entry.IsDir() || filepath.Ext(path) != ".go" {
+		err := filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || filepath.Ext(file) != ".go" {
 				return err
 			}
-			source, err := os.ReadFile(path)
+			source, err := os.ReadFile(file)
 			if err != nil {
 				return err
 			}
 			want, err := format.Source(source)
 			if err != nil {
 				unformatted = true
-				report = append(report, filepath.ToSlash(path)+": "+err.Error())
+				report = append(report, filepath.ToSlash(file)+": "+err.Error())
 				return nil
 			}
 			if bytes.Equal(source, want) {
 				return nil
 			}
 			if fix {
-				report = append(report, "formatted "+filepath.ToSlash(path))
-				return os.WriteFile(path, want, 0o644)
+				report = append(report, "formatted "+filepath.ToSlash(file))
+				return os.WriteFile(file, want, 0o644)
 			}
 			unformatted = true
-			report = append(report, "not formatted: "+filepath.ToSlash(path))
+			report = append(report, "not formatted: "+filepath.ToSlash(file))
 			return nil
 		})
 		if err != nil {

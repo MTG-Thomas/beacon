@@ -40,10 +40,36 @@ func TestFolderWithoutGoFilesMeansAllPackagesBelow(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"manager": "./manager/...", `manager\web\`: "./manager/web", "./manager/...": "./manager/...",
+		"manager/web/web.go": "./manager/web",
 	} {
 		if got := pattern(name); got != want {
 			t.Errorf("pattern(%q) = %q, want %q", name, got, want)
 		}
+	}
+}
+
+func TestTheRootMeansAllModules(t *testing.T) {
+	all := []string{"./contracts/...", "./go-probe/...", "./manager/...", "./tools/..."}
+	for _, args := range [][]string{nil, {""}, {"."}, {"./"}, {"./..."}, {"...", "manager"}, {"manager", "."}} {
+		if got := patterns(args); !slices.Equal(got, all) {
+			t.Errorf("patterns(%q) = %q, want every module", args, got)
+		}
+	}
+}
+
+func TestARunWithoutTestsIsNotASuccess(t *testing.T) {
+	none := "ok  \ta\t0.1s [no tests to run]\n?   \tb\t[no test files]\n"
+	if text, err := testResult(none, nil); err == nil {
+		t.Errorf("no test ran, but it passed: %q", text)
+	}
+	if _, err := testResult(none+"ok  \tc\t0.1s\n", nil); err != nil {
+		t.Errorf("one package ran a test: %v", err)
+	}
+	if text, err := testResult("?   \tb\t[no test files]\n", nil); err != nil || !strings.Contains(text, "no test files") {
+		t.Errorf("a package without tests: %q, %v", text, err)
+	}
+	if _, err := testResult("FAIL\tc\t0.1s\n", errors.New("exit 1")); err == nil {
+		t.Error("a failure was lost")
 	}
 }
 
@@ -117,7 +143,7 @@ func TestEveryFailureIsReported(t *testing.T) {
 }
 
 func TestFailuresKeepsAllButPassedPackages(t *testing.T) {
-	got := failures("ok  \ta\t0.1s\r\n?   \tb\t[no test files]\n--- FAIL: TestC (0.00s)\n    c_test.go:1: no\nFAIL\tc\t0.1s\n")
+	got := failures("ok  \ta\t0.1s\n?   \tb\t[no test files]\n--- FAIL: TestC (0.00s)\n    c_test.go:1: no\nFAIL\tc\t0.1s\n")
 	if want := "--- FAIL: TestC (0.00s)\n    c_test.go:1: no\nFAIL\tc\t0.1s\n"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}

@@ -22,7 +22,7 @@ failure together. Options:
 | `go run ./tools/check -fix` | Format the source first |
 | `go run ./tools/check -race` | Run the tests with the race detector |
 | `go run ./tools/check manager/internal/c1200` | Vet and test only these packages |
-| `go run ./tools/check manager/internal/c1200 -- -run TestPorts -count=1` | Pass flags to `go test` |
+| `go run ./tools/check manager/internal/c1200 -- -run TestPort -count=1` | Pass flags to `go test` |
 
 Run `-race` for changes to concurrent code. It needs a C compiler: gcc on
 Linux, or [MSYS2](https://www.msys2.org) gcc on Windows, which the command
@@ -71,6 +71,7 @@ In PowerShell, set variables on their own line. `NAME=value command` fails there
 
 ```powershell
 $env:CGO_ENABLED = '0'
+$SOURCE_URL = 'https://example.org/your-exact-source'
 go -C manager build -trimpath -ldflags "-X github.com/MTG-Thomas/beacon/manager/internal/web.sourceURL=$SOURCE_URL" -o ../beacon.exe ./cmd/beacon
 ```
 
