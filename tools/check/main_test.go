@@ -59,8 +59,8 @@ func TestTheRootMeansAllModules(t *testing.T) {
 
 func TestARunWithoutTestsIsNotASuccess(t *testing.T) {
 	none := "ok  \ta\t0.1s [no tests to run]\n?   \tb\t[no test files]\n"
-	if text, err := testResult(none, nil); err == nil {
-		t.Errorf("no test ran, but it passed: %q", text)
+	if text, err := testResult("go: downloading x\n"+none, nil); err == nil || !strings.Contains(text, "no test ran") {
+		t.Errorf("no test ran, but the result is %q, %v", text, err)
 	}
 	if _, err := testResult(none+"ok  \tc\t0.1s\n", nil); err != nil {
 		t.Errorf("one package ran a test: %v", err)

@@ -228,7 +228,7 @@ func testResult(output string, err error) (string, error) {
 	case err != nil || ran:
 		return text, err
 	case empty:
-		return text, errors.New("no test ran: -run matched nothing in these packages")
+		return text + "\nno test ran: -run matched nothing in these packages", errors.New("no test ran")
 	}
 	return strings.TrimSpace(text + "\nno test files in these packages"), nil
 }
