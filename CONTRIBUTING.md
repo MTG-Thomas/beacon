@@ -33,6 +33,12 @@ live system. The database integration tests skip unless you pass `-postgres`
 with `BEACON_PG_DSN` set to a dedicated disposable PostgreSQL 17 database.
 **Never** point it at a database with valuable data.
 
+[CI](.github/workflows/check.yml) runs the same command for every pull request:
+on Linux with `-race` and PostgreSQL, and on Windows. It also builds the
+manager image. A [separate scan](.github/workflows/vulnerabilities.yml) looks for
+known vulnerabilities on `main`, every week, and when a pull request changes
+dependencies.
+
 The repository has three Go modules: the root, `manager` and `go-probe`.
 `go.work` joins them, so plain Go commands also take paths from the root, for
 example `go test ./manager/internal/c1200`. `./...` at the root covers only
