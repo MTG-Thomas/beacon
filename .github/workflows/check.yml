@@ -13,6 +13,8 @@ concurrency:
   cancel-in-progress: true
 
 # Public repository: GitHub-hosted runners only, and no secrets.
+# The rule on main requires these job names. Change both together, and do not add
+# a path filter: a check that never starts blocks the merge.
 jobs:
   linux:
     runs-on: ubuntu-24.04
