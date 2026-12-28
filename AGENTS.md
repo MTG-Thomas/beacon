@@ -17,7 +17,8 @@ concurrent code, or package paths to check less:
   it is not on `PATH`.
 - The PostgreSQL tests skip without a database. That is expected: CI runs them.
 - CI repeats the check on Linux, with `-race` and PostgreSQL, and on Windows.
-  Run it locally first, and put the results in the pull request.
+  Run it locally first, and put the results in the pull request. `main` accepts
+  only commits on which `linux`, `windows` and `image` passed.
 
 ## Commands that fail on Windows
 
