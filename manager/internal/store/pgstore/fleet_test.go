@@ -15,6 +15,7 @@ import (
 )
 
 func TestFleetReceiptsAndOwnership(t *testing.T) {
+	dsn(t) // may wait, so before the timeout starts
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	db := openEnrollmentPG(t, ctx)
