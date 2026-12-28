@@ -1,0 +1,42 @@
+name: vulnerabilities
+
+# A new advisory can fail this scan without any change here. Pull requests that
+# do not touch dependencies therefore skip it.
+on:
+  pull_request:
+    paths:
+      - "**/go.mod"
+      - "**/go.sum"
+      - go.work
+      - manager/Dockerfile
+      - .github/workflows/vulnerabilities.yml
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vulnerabilities-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work # also scans the standard library of this version
+          cache: false # it would replace the larger cache of the check workflow
+      - run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+      # The code differs per system, so scan it as built for each.
+      - run: GOOS=linux govulncheck ./contracts/... ./go-probe/... ./manager/... ./tools/...
+      - if: success() || failure()
+        run: GOOS=windows govulncheck ./contracts/... ./go-probe/... ./manager/... ./tools/...

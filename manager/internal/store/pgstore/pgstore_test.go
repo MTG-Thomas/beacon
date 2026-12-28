@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"syscall"
 	"testing"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/MTG-Thomas/beacon/manager/internal/inventory"
 	"github.com/MTG-Thomas/beacon/manager/internal/outbox"
 	"github.com/MTG-Thomas/beacon/manager/internal/store"
+	"github.com/MTG-Thomas/beacon/manager/internal/store/pgtest"
 )
 
 func TestInitialPing(t *testing.T) {
@@ -68,11 +68,7 @@ func BenchmarkApplyObservationPG(b *testing.B) {
 
 func dsn(t testing.TB) string {
 	t.Helper()
-	v := os.Getenv("BEACON_PG_DSN")
-	if v == "" {
-		t.Skip("BEACON_PG_DSN unset: unit gates run without Postgres")
-	}
-	return v
+	return pgtest.DSN(t)
 }
 
 func openPG(t testing.TB, ctx context.Context) *Store {
@@ -411,6 +407,7 @@ func TestPostgresPurge(t *testing.T) {
 // LISTEN/NOTIFY fires one wakeup per insert; polling stays the
 // correctness path (notifications are best-effort).
 func TestPostgresNotify(t *testing.T) {
+	dsn(t) // may wait, so before the timeout starts
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	s := openPG(t, ctx)

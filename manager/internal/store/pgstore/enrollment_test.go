@@ -24,6 +24,7 @@ func openEnrollmentPG(t *testing.T, ctx context.Context) *Store {
 }
 
 func TestPostgresEnrollmentLifecycle(t *testing.T) {
+	dsn(t) // may wait, so before the timeout starts
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	s := openEnrollmentPG(t, ctx)

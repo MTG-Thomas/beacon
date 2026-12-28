@@ -2,12 +2,12 @@ package main
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/MTG-Thomas/beacon/manager/internal/fixtures"
 	"github.com/MTG-Thomas/beacon/manager/internal/store/pgstore"
+	"github.com/MTG-Thomas/beacon/manager/internal/store/pgtest"
 )
 
 // observationFromNode must carry every fixture display field into the
@@ -29,10 +29,7 @@ func TestObservationFromNode(t *testing.T) {
 // List serves them with display fields. Runs only with BEACON_PG_DSN
 // (CI postgres service container); plain go test skips it.
 func TestSeedAgainstPostgres(t *testing.T) {
-	dsn := os.Getenv("BEACON_PG_DSN")
-	if dsn == "" {
-		t.Skip("BEACON_PG_DSN unset: unit gates run without Postgres")
-	}
+	dsn := pgtest.DSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	s, err := pgstore.Open(ctx, dsn)
