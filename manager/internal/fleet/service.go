@@ -291,13 +291,18 @@ func (s *Service) Agents() []Agent { return s.agents }
 
 // AcceptLive stores an observation that an authenticated agent collected for
 // one request. It must name that switch and have been read after the request.
+// ErrSuperseded means that a reading with a later time was kept instead.
 func (s *Service) AcceptLive(ctx context.Context, key Key, run string, asked time.Time, raw []byte) error {
 	e, ok := freshEnvelope(raw, s.now())
 	if !ok || e.TargetID != key.Target || e.ObservedAt.Before(asked.Add(-30*time.Second)) {
 		return &refusal{400, "observation does not answer the request"}
 	}
-	if _, refused := s.accept(ctx, key.Site, run, raw); refused != nil {
+	receipt, refused := s.accept(ctx, key.Site, run, raw)
+	switch {
+	case refused != nil:
 		return refused
+	case receipt.Superseded:
+		return ErrSuperseded
 	}
 	return nil
 }

@@ -324,10 +324,12 @@ func serveBoth(ctx context.Context, mux http.Handler, addr, tlsAddr, certFile, k
 func shutdownBoth(httpSrv, tlsSrv *http.Server) {
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if tlsSrv != nil {
-		_ = tlsSrv.Shutdown(ctx)
+	// Together, so one busy listener cannot use up the other's time.
+	var wg sync.WaitGroup
+	for _, srv := range []*http.Server{tlsSrv, httpSrv} {
+		if srv != nil {
+			wg.Go(func() { _ = srv.Shutdown(ctx) })
+		}
 	}
-	if httpSrv != nil {
-		_ = httpSrv.Shutdown(ctx)
-	}
+	wg.Wait()
 }

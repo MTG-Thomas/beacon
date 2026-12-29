@@ -27,6 +27,9 @@ var (
 	ErrTimeout    = errors.New("live: the site agent did not answer in time")
 	ErrLogin      = errors.New("live: the switch login is missing or was refused")
 	ErrFailed     = errors.New("live: the switch could not be read")
+	// ErrOlder means the switch was read, but a reading with a later time is
+	// already stored. A wrong clock at the site can cause that.
+	ErrOlder = errors.New("live: a later reading is already stored")
 )
 
 const (
@@ -35,6 +38,9 @@ const (
 	repeatAfter = 3 * time.Second
 	// An agent reconnects at once after each poll.
 	reconnectWithin = 5 * time.Second
+	// Far more signed requests than one agent makes in the replay window.
+	maxReplays = 10_000
+	pruneEvery = 10 * time.Second
 )
 
 // Intake stores one observation that an agent collected for an assigned switch.
@@ -49,9 +55,12 @@ type Hub struct {
 	hold   time.Duration
 	answer time.Duration
 
-	mu     sync.Mutex
-	agents map[string]*agent
-	routes map[fleet.Key]*agent
+	onShutdown sync.Once
+
+	mu      sync.Mutex
+	stopped bool
+	agents  map[string]*agent
+	routes  map[fleet.Key]*agent
 }
 
 type agent struct {
@@ -60,6 +69,7 @@ type agent struct {
 	open    map[fleet.Key]*job
 	done    map[fleet.Key]time.Time
 	replays map[string]time.Time
+	pruned  time.Time
 	wake    chan struct{}
 	// drop ends the current poll. Only the newest connection can take a job, so
 	// one that died without closing cannot swallow it.
@@ -99,8 +109,9 @@ func New(intake Intake, agents []fleet.Agent) *Hub {
 	return h
 }
 
+// An agent that reads as many switches as it can pauses its polls meanwhile.
 func (a *agent) online(now time.Time) bool {
-	return a.drop != nil || (!a.lastSeen.IsZero() && now.Sub(a.lastSeen) < reconnectWithin)
+	return a.drop != nil || len(a.open) > 0 || (!a.lastSeen.IsZero() && now.Sub(a.lastSeen) < reconnectWithin)
 }
 
 // Online reports whether an agent serves the switch and is connected now.
@@ -231,26 +242,57 @@ func (h *Hub) authenticate(w http.ResponseWriter, r *http.Request) (*agent, agen
 	if err != nil || !agentwire.Verify(a.key, id, stamp, signature, body, now) {
 		return nil, req, false
 	}
+	return a, req, h.unused(a, stamp, now) && json.Unmarshal(body, &req) == nil
+}
+
+// unused accepts each signed time once.
+func (h *Hub) unused(a *agent, stamp string, now time.Time) bool {
 	h.mu.Lock()
-	for used, until := range a.replays {
-		if now.After(until) {
-			delete(a.replays, used)
+	defer h.mu.Unlock()
+	if now.Sub(a.pruned) >= pruneEvery {
+		a.pruned = now
+		for used, until := range a.replays {
+			if now.After(until) {
+				delete(a.replays, used)
+			}
 		}
 	}
-	_, replayed := a.replays[stamp]
+	if _, replayed := a.replays[stamp]; replayed || len(a.replays) >= maxReplays {
+		return false
+	}
 	a.replays[stamp] = now.Add(2 * agentwire.MaxSkew)
-	h.mu.Unlock()
-	return a, req, !replayed && json.Unmarshal(body, &req) == nil
+	a.lastSeen = now
+	return true
+}
+
+// stop ends the idle polls, because a shutdown waits for open requests.
+func (h *Hub) stop() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.stopped = true
+	for _, a := range h.agents {
+		if a.drop != nil {
+			a.drop()
+		}
+	}
 }
 
 func (h *Hub) poll(w http.ResponseWriter, r *http.Request, a *agent) {
 	// The server's read timeout covers the whole request, and cancels a handler
 	// that outlives it. The body is already read, so lift it for this wait.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
+	if srv, ok := r.Context().Value(http.ServerContextKey).(*http.Server); ok {
+		h.onShutdown.Do(func() { srv.RegisterOnShutdown(h.stop) })
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.hold)
 	defer cancel()
 
 	h.mu.Lock()
+	if h.stopped {
+		h.mu.Unlock()
+		http.Error(w, "shutting down", http.StatusServiceUnavailable)
+		return
+	}
 	a.polls++
 	mine := a.polls
 	if a.drop != nil {
@@ -262,10 +304,16 @@ func (h *Hub) poll(w http.ResponseWriter, r *http.Request, a *agent) {
 	j := h.take(ctx, a, mine)
 
 	h.mu.Lock()
-	if a.polls == mine {
+	displaced := a.polls != mine
+	if !displaced {
 		a.drop, a.lastSeen = nil, h.now()
 	}
 	h.mu.Unlock()
+	if displaced && j == nil {
+		// Two processes with one identity would otherwise take turns nonstop.
+		http.Error(w, "replaced by a newer connection", http.StatusConflict)
+		return
+	}
 	if j == nil {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -323,11 +371,15 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a *agent, req agent
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if err := h.intake.AcceptLive(r.Context(), j.key, "live-"+j.wire.ID, j.asked, req.Observation); err != nil {
+	switch err := h.intake.AcceptLive(r.Context(), j.key, "live-"+j.wire.ID, j.asked, req.Observation); {
+	case errors.Is(err, fleet.ErrSuperseded):
+		h.finish(a, j, ErrOlder)
+	case err != nil:
 		h.finish(a, j, ErrFailed)
 		http.Error(w, "observation refused", http.StatusUnprocessableEntity)
 		return
+	default:
+		h.finish(a, j, nil)
 	}
-	h.finish(a, j, nil)
 	w.WriteHeader(http.StatusNoContent)
 }

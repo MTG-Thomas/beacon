@@ -101,6 +101,7 @@ func newLab(t *testing.T) *lab {
 	l.agent = newAgent(c, k, targets, l.logs.add)
 	l.agent.client.Transport = manager.Client().Transport
 	l.agent.vault.client.Transport = logins.Client().Transport
+	l.agent.gap = 0
 	l.agent.readers = map[string]reader{"sg-xml": func(_ context.Context, _ target, login agentwire.Login) ([]byte, error) {
 		l.reads.Add(1)
 		return l.result(login)
@@ -218,6 +219,66 @@ func TestRefusedLoginIsNotTriedAgain(t *testing.T) {
 	}
 }
 
+// A manager that answers every poll at once must not exhaust this machine.
+func TestJobsAreBounded(t *testing.T) {
+	l := newLab(t)
+	var polls, answers atomic.Int32
+	hostile := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req agentwire.Request
+		raw, _ := io.ReadAll(r.Body)
+		if json.Unmarshal(raw, &req) == nil && req.Op == agentwire.OpPoll {
+			polls.Add(1)
+			fmt.Fprint(w, `{"id":"x","site":"lab","target_id":"unknown"}`)
+			return
+		}
+		answers.Add(1)
+		<-r.Context().Done() // never finishes
+	}))
+	t.Cleanup(hostile.Close)
+	l.agent.cfg.Manager = hostile.URL
+	l.agent.client.Transport = hostile.Client().Transport
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	l.agent.run(ctx)
+	if polls.Load() != 1 || answers.Load() != 1 {
+		t.Fatal("unbounded jobs", polls.Load(), answers.Load())
+	}
+}
+
+func TestDisplacedCopyWaits(t *testing.T) {
+	l := newLab(t)
+	l.run()
+	other := newAgent(l.agent.cfg, l.agent.keys, l.agent.targets, l.logs.add)
+	other.client.Transport = l.agent.client.Transport
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := other.poll(ctx); err == nil {
+		t.Fatal("the second copy never held the connection")
+	}
+	l.until("wait", func() bool { return strings.Contains(l.logs.all(), "another copy of this agent is connected") })
+}
+
+func TestClockProblems(t *testing.T) {
+	l := newLab(t)
+	l.agent.lastStamp = time.Now().Add(time.Hour).UnixMilli() // signed before a correction
+	if ahead := time.Until(l.agent.stamp()); ahead > time.Second {
+		t.Fatal("still signs a corrected clock's time", ahead)
+	}
+	if a, b := l.agent.stamp(), l.agent.stamp(); !b.After(a) {
+		t.Fatal("repeated a time")
+	}
+	early := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Date", time.Now().Add(-time.Minute).UTC().Format(http.TimeFormat))
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(early.Close)
+	l.agent.cfg.Manager = early.URL
+	l.agent.client.Transport = early.Client().Transport
+	if _, err := l.agent.poll(t.Context()); err == nil || !strings.Contains(err.Error(), "clock differs") {
+		t.Fatal(err)
+	}
+}
+
 func TestUnassignedSwitchIsNeverContacted(t *testing.T) {
 	l := newLab(t)
 	if _, refused := l.agent.read(t.Context(), targetKey{"lab", "edge-2"}); refused != agentwire.RefusedUnassigned || l.reads.Load() != 0 {
@@ -252,6 +313,17 @@ func TestOneUnreadableLoginDoesNotBlockTheOthers(t *testing.T) {
 	}
 	if _, ok := l.agent.vault.get(targetKey{"lab", "edge-2"}); ok {
 		t.Fatal("used an unreadable login")
+	}
+}
+
+func TestMissingLoginIsReported(t *testing.T) {
+	l := newLab(t)
+	l.agent.vault.cfg.Targets = []target{{Site: "lab", TargetID: "edge-1"}, {Site: "lab", TargetID: "edge-2"}}
+	if err := l.agent.vault.renew(t.Context()); err == nil || !strings.Contains(err.Error(), "no login yet") {
+		t.Fatal(err)
+	}
+	if _, ok := l.agent.vault.get(targetKey{"lab", "edge-1"}); !ok {
+		t.Fatal("lost the login that did arrive")
 	}
 }
 

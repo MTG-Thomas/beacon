@@ -69,6 +69,10 @@ Older managers reject a manifest that contains `agents`. Upgrade the manager
 first, then add the entry. To roll back, remove the entry before you start the
 older version.
 
+Upgrade the collectors of these switches too, before you add the entry. An older
+`beacon-collect` stops when its reading arrives after a newer live one, because
+it does not know the `superseded` receipt.
+
 ## Expose the endpoint
 
 Agents use only `POST /beacon/v1/agent`. Give them their own hostname and
@@ -98,11 +102,12 @@ Requests have a JSON body with `op`, which is `poll` or `result`.
 
 The signature covers these lines joined with one LF and without a final one:
 `beacon.agent/v1`, the agent ID, the time, and the lowercase hex SHA-256 of the
-exact body. The manager allows 60 seconds of clock difference and refuses a
-repeated time.
+exact body. The manager allows 25 seconds of clock difference and refuses a
+repeated time, so keep the clocks at both ends synchronized.
 
 - A `poll` returns 204 when nothing was asked, or 200 with `id`, `site` and
-  `target_id`. Only the newest poll of an agent can receive a job.
+  `target_id`. Only the newest poll of an agent can receive a job. An older one
+  ends with 409, and its agent waits before it tries again.
 - A `result` repeats the `id` as `job`. It has either `observation`, with the
   snapshot a scheduled collector would send, or `refused`, with one of
   `unassigned`, `no_login`, `login_rejected` and `read_failed`. Text from a
@@ -112,8 +117,8 @@ repeated time.
 
 ## Provide switch logins
 
-The agent requests its logins at start and then every hour, and keeps them in
-memory only. The endpoint belongs to your scheduler or secret store. The agent
+The agent requests its logins at start and then every hour, or sooner while one
+is missing, and keeps them in memory only. The endpoint belongs to your scheduler or secret store. The agent
 posts `agent`, `stamp` (Unix milliseconds) and `signature` as JSON strings, with
 its key in the `X-Bifrost-Key` header. The signature covers
 `beacon.agent.logins/v1`, the agent ID and the stamp, joined as above. Verify it

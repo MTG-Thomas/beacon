@@ -20,6 +20,11 @@ const (
 	renewRetry   = 2 * time.Minute
 	firstBackoff = time.Second
 	maxBackoff   = time.Minute
+	resultWithin = 15 * time.Second
+	// The pause after each request, whoever asks and however often.
+	jobGap = 2 * time.Second
+	// More than this and the manager refuses the agent's readings.
+	clockWithin = 20 * time.Second
 )
 
 type agent struct {
@@ -29,6 +34,7 @@ type agent struct {
 	vault   *vault
 	client  *http.Client
 	readers map[string]reader
+	gap     time.Duration
 	log     func(string)
 
 	mu        sync.Mutex
@@ -55,7 +61,7 @@ func newClient(timeout time.Duration) *http.Client {
 func newAgent(c config, k keys, targets map[targetKey]target, log func(string)) *agent {
 	return &agent{
 		cfg: c, keys: k, targets: targets, vault: newVault(c, k, newClient(30*time.Second)),
-		client: newClient(agentwire.Hold + 25*time.Second), readers: readers, log: log,
+		client: newClient(agentwire.Hold + 25*time.Second), readers: readers, gap: jobGap, log: log,
 		busy: map[targetKey]bool{},
 	}
 }
@@ -95,9 +101,19 @@ func (a *agent) run(ctx context.Context) {
 			}
 		}
 	})
+	// One request at a time for each switch bounds what any manager can start.
+	slots := make(chan struct{}, len(a.targets))
 	backoff, connected := firstBackoff, false
-	for ctx.Err() == nil {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case slots <- struct{}{}:
+		}
 		job, err := a.poll(ctx)
+		if job == nil {
+			<-slots
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -117,8 +133,12 @@ func (a *agent) run(ctx context.Context) {
 		}
 		backoff, connected = firstBackoff, true
 		if job != nil {
-			// Poll again at once: a slow switch must not make the site look offline.
-			wg.Go(func() { a.serve(ctx, *job) })
+			// Poll again at once: a slow switch must not hold up the others.
+			wg.Go(func() {
+				a.serve(ctx, *job)
+				pause(ctx, a.gap)
+				<-slots
+			})
 		}
 	}
 }
@@ -127,7 +147,11 @@ func (a *agent) run(ctx context.Context) {
 func (a *agent) stamp() time.Time {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.lastStamp = max(a.lastStamp+1, time.Now().UnixMilli())
+	now := time.Now().UnixMilli()
+	if a.lastStamp > now+5000 {
+		a.lastStamp = 0 // the clock was corrected backwards
+	}
+	a.lastStamp = max(a.lastStamp+1, now)
 	return time.UnixMilli(a.lastStamp)
 }
 
@@ -150,6 +174,9 @@ func (a *agent) call(ctx context.Context, request agentwire.Request) (int, []byt
 		return 0, nil, errors.New("manager unreachable")
 	}
 	defer res.Body.Close()
+	if at, err := http.ParseTime(res.Header.Get("Date")); res.StatusCode == http.StatusUnauthorized && err == nil && time.Since(at).Abs() > clockWithin {
+		return 0, nil, errors.New("this machine's clock differs from the manager's")
+	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 4097))
 	if err != nil || len(raw) > 4096 {
 		return 0, nil, errors.New("invalid manager response")
@@ -166,6 +193,8 @@ func (a *agent) poll(ctx context.Context) (*agentwire.Job, error) {
 		return nil, nil
 	case status == http.StatusUnauthorized:
 		return nil, errors.New("manager does not accept this agent")
+	case status == http.StatusConflict:
+		return nil, errors.New("another copy of this agent is connected")
 	case status != http.StatusOK:
 		return nil, errors.New("manager unavailable")
 	}
@@ -179,6 +208,8 @@ func (a *agent) poll(ctx context.Context) (*agentwire.Job, error) {
 func (a *agent) serve(ctx context.Context, job agentwire.Job) {
 	answer := agentwire.Request{Op: agentwire.OpResult, Job: job.ID}
 	answer.Observation, answer.Refused = a.read(ctx, targetKey{job.Site, job.Target})
+	ctx, cancel := context.WithTimeout(ctx, resultWithin)
+	defer cancel()
 	status, _, err := a.call(ctx, answer)
 	switch {
 	case answer.Refused != "":

@@ -421,7 +421,7 @@ func TestRefreshRequest(t *testing.T) {
 		return liveRequest(l, r)
 	}
 	for outcome, err := range map[string]error{
-		"done": nil, "offline": live.ErrOffline, "login": live.ErrLogin, "timeout": live.ErrTimeout, "failed": live.ErrFailed,
+		"done": nil, "offline": live.ErrOffline, "login": live.ErrLogin, "timeout": live.ErrTimeout, "failed": live.ErrFailed, "older": live.ErrOlder,
 	} {
 		l := &testLive{err: err}
 		w := post(l, edgeQuery, "Sec-Fetch-Site", "same-origin")

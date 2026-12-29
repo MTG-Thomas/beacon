@@ -255,7 +255,8 @@ func openAgents(records []agentRecord, devices map[Key]Device) ([]Agent, error) 
 		for _, t := range r.Targets {
 			k := Key{t.Site, t.Target}
 			d, ok := devices[k]
-			if !ok || served[k] || d.Protocol == "direct" || d.Protocol == "snmpv2c" {
+			// An agent reads only these protocols. See cmd/beacon-agent.
+			if !ok || served[k] || d.Protocol != "c1200-xml" && d.Protocol != "sg-xml" {
 				return nil, fmt.Errorf("fleet: invalid or duplicate switch for agent at index %d", i)
 			}
 			served[k] = true

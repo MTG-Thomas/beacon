@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -23,6 +24,8 @@ var (
 	closet = fleet.Key{Site: "lab", Target: "edge-2"}
 	signer = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{1}, 32))
 )
+
+const readTimeout = time.Second
 
 type intake struct {
 	mu   sync.Mutex
@@ -50,13 +53,13 @@ func start(t *testing.T, change func(*Hub)) *site {
 	t.Helper()
 	store := &intake{}
 	hub := New(store, []fleet.Agent{{ID: "lab-agent", PublicKey: signer.Public().(ed25519.PublicKey), Targets: []fleet.Key{edge, closet}}})
-	hub.hold, hub.answer = 2*time.Second, 2*time.Second
+	hub.hold, hub.answer = 10*time.Second, 10*time.Second
 	if change != nil {
 		change(hub)
 	}
 	server := httptest.NewUnstartedServer(hub)
-	// The manager's own read timeout is shorter than a poll.
-	server.Config.ReadTimeout = 100 * time.Millisecond
+	// Shorter than a poll, as in the manager. It also covers the TLS handshake.
+	server.Config.ReadTimeout = readTimeout
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	s := &site{T: t, hub: hub, store: store, server: server}
@@ -123,7 +126,7 @@ func TestRefreshReturnsOnceTheReadingIsStored(t *testing.T) {
 	s := start(t, nil)
 	status := s.answer(observed)
 	s.online()
-	time.Sleep(250 * time.Millisecond) // outlive the server's read timeout
+	time.Sleep(readTimeout + 250*time.Millisecond)
 	if err := s.hub.Refresh(t.Context(), edge); err != nil {
 		t.Fatal(err)
 	}
@@ -217,8 +220,9 @@ func TestOnlyTheNewestPollGetsAJob(t *testing.T) {
 	}()
 	s.online()
 	s.answer(observed)
-	if code := <-first; code != http.StatusNoContent {
-		t.Fatal("the replaced poll got a job", code)
+	// Not 204: two copies of an agent would displace each other nonstop.
+	if code := <-first; code != http.StatusConflict {
+		t.Fatal("the replaced poll must make its agent wait", code)
 	}
 	if err := s.hub.Refresh(t.Context(), edge); err != nil {
 		t.Fatal(err)
@@ -288,6 +292,73 @@ func TestAuthentication(t *testing.T) {
 			t.Error(r.Method, r.URL, w.Code)
 		}
 	}
+}
+
+func TestLaterReadingIsReported(t *testing.T) {
+	s := start(t, nil)
+	s.store.err = fleet.ErrSuperseded
+	status := s.answer(observed)
+	s.online()
+	if err := s.hub.Refresh(t.Context(), edge); !errors.Is(err, ErrOlder) {
+		t.Fatal(err)
+	}
+	if code := <-status; code != http.StatusNoContent {
+		t.Fatal(code)
+	}
+}
+
+func TestShutdownEndsIdlePolls(t *testing.T) {
+	s := start(t, func(h *Hub) { h.hold = time.Minute })
+	go s.send(context.Background(), agentwire.Request{Op: agentwire.OpPoll})
+	s.online()
+	began := time.Now()
+	if err := s.server.Config.Shutdown(t.Context()); err != nil || time.Since(began) > 5*time.Second {
+		t.Fatal(err, time.Since(began))
+	}
+	w := httptest.NewRecorder()
+	s.hub.poll(w, httptest.NewRequest("POST", "https://beacon"+agentwire.Path, nil), s.hub.agents["lab-agent"])
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatal("accepted a poll while stopping", w.Code)
+	}
+}
+
+func TestReplayMemoryIsBounded(t *testing.T) {
+	hub := New(&intake{}, []fleet.Agent{{ID: "a", Targets: []fleet.Key{edge}}})
+	a, now := hub.agents["a"], time.Now()
+	for i := range maxReplays {
+		if !hub.unused(a, strconv.Itoa(i), now) {
+			t.Fatal("refused a new request", i)
+		}
+	}
+	if hub.unused(a, "one more", now) || hub.unused(a, "0", now) {
+		t.Fatal("accepted a replay or grew without limit")
+	}
+	later := now.Add(2*agentwire.MaxSkew + time.Second)
+	if !hub.unused(a, "later", later) || len(a.replays) != 1 {
+		t.Fatal("never recovers", len(a.replays))
+	}
+}
+
+func TestReadingAgentStaysOnline(t *testing.T) {
+	s := start(t, nil)
+	go s.send(context.Background(), agentwire.Request{Op: agentwire.OpPoll})
+	s.online()
+	go func() { _ = s.hub.Refresh(context.Background(), edge) }()
+	s.hub.now = func() time.Time { return time.Now().Add(reconnectWithin + time.Second) }
+	for range 200 {
+		s.hub.mu.Lock()
+		a := s.hub.agents["lab-agent"]
+		taken := len(a.open) == 1 && len(a.queue) == 0 && a.drop == nil
+		s.hub.mu.Unlock()
+		if taken {
+			if _, online := s.hub.Online(edge); !online {
+				t.Fatal("an agent that is reading looks offline")
+			}
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("the job was never taken")
 }
 
 func TestNoAgentsNoHub(t *testing.T) {

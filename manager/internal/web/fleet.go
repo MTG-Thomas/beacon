@@ -56,6 +56,7 @@ var refreshNotes = map[string]string{
 	"login":   "Couldn't refresh. The agent has no working login for this switch, so this is the last reading.",
 	"timeout": "Couldn't refresh. The switch took too long to answer, so this is the last reading.",
 	"failed":  "Couldn't refresh. The switch couldn't be read, so this is the last reading.",
+	"older":   "Beacon already has a reading with a later time, so this page shows that one. Check the clocks at this site if this repeats.",
 }
 
 type fleetHandler struct {
@@ -94,6 +95,8 @@ func (h fleetHandler) refresh(w http.ResponseWriter, r *http.Request) {
 		outcome = "login"
 	case errors.Is(err, live.ErrTimeout):
 		outcome = "timeout"
+	case errors.Is(err, live.ErrOlder):
+		outcome = "older"
 	}
 	q.Set("refresh", outcome)
 	w.Header().Set("Location", "/fleet/device?"+q.Encode())

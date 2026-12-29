@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"encoding/base64"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,10 @@ func TestAgentEnrollment(t *testing.T) {
 		t.Fatal("agents without enrollment")
 	}
 	second := strings.Replace(good, "lab-agent", "other", 1)
+	cbs := strings.Replace(strings.Replace(withAgents(good), `"c1200-xml"`, `"cbs-xml"`, 1), "C1200-48P-4G", "CBS350-48P-4G", 1)
+	if _, err := Open(t.Context(), new(fake), strings.NewReader(cbs), keys, nil); err == nil || !strings.Contains(err.Error(), "agent") {
+		t.Error("accepted a protocol the agent cannot read", err)
+	}
 	for name, agents := range map[string]string{
 		"duplicate agent":  good + "," + good,
 		"shared key":       good + "," + strings.Replace(second, `"one"`, `"two"`, 1),
@@ -66,9 +71,9 @@ func TestLiveObservationMustAnswerTheRequest(t *testing.T) {
 			t.Errorf("accepted %s", name)
 		}
 	}
-	// A newer reading already stored is a success for whoever asked.
+	// Whoever asked must learn that the page shows another reading.
 	f.err = ErrSuperseded
-	if err := s.AcceptLive(t.Context(), key, "live-3", at, []byte(poll)); err != nil {
+	if err := s.AcceptLive(t.Context(), key, "live-3", at, []byte(poll)); !errors.Is(err, ErrSuperseded) {
 		t.Fatal(err)
 	}
 }

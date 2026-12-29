@@ -17,7 +17,7 @@ func TestSignatureCoversEveryField(t *testing.T) {
 	public := key.Public().(ed25519.PublicKey)
 	body := []byte(`{"op":"poll"}`)
 	stamp, sig := Sign(key, "lab-agent", now, body)
-	if !Verify(public, "lab-agent", stamp, sig, body, now.Add(59*time.Second)) {
+	if !Verify(public, "lab-agent", stamp, sig, body, now.Add(MaxSkew-time.Second)) {
 		t.Fatal("rejected a valid request")
 	}
 	other := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{2}, 32)).Public().(ed25519.PublicKey)
@@ -28,8 +28,8 @@ func TestSignatureCoversEveryField(t *testing.T) {
 		"stamp":     Verify(public, "lab-agent", stamp[:len(stamp)-1]+"1", sig, body, now),
 		"padded":    Verify(public, "lab-agent", "0"+stamp, sig, body, now),
 		"body":      Verify(public, "lab-agent", stamp, sig, []byte(`{"op":"result"}`), now),
-		"late":      Verify(public, "lab-agent", stamp, sig, body, now.Add(61*time.Second)),
-		"early":     Verify(public, "lab-agent", stamp, sig, body, now.Add(-61*time.Second)),
+		"late":      Verify(public, "lab-agent", stamp, sig, body, now.Add(MaxSkew+time.Second)),
+		"early":     Verify(public, "lab-agent", stamp, sig, body, now.Add(-MaxSkew-time.Second)),
 		"signature": Verify(public, "lab-agent", stamp, "", body, now),
 	} {
 		if ok {

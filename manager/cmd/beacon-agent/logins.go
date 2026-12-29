@@ -122,5 +122,10 @@ func (v *vault) renew(ctx context.Context) error {
 	if unopened {
 		return errors.New("a sealed login could not be opened")
 	}
+	for _, t := range v.cfg.Targets {
+		if _, ok := fresh[targetKey{t.Site, t.TargetID}]; !ok {
+			return errors.New("a switch has no login yet") // ask again soon
+		}
+	}
 	return nil
 }

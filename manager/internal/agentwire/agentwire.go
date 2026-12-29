@@ -30,8 +30,9 @@ const (
 	Path = "/beacon/v1/agent"
 	// MaxBody leaves room for one maximum observation and its envelope.
 	MaxBody = 72 << 10
-	// MaxSkew bounds clock difference and the replay window.
-	MaxSkew = 60 * time.Second
+	// MaxSkew bounds clock difference and the replay window. A reading may be at
+	// most 30 seconds off, so an agent that can connect can also deliver.
+	MaxSkew = 25 * time.Second
 	// Hold is how long the manager keeps an idle poll open. Proxies in between
 	// must allow a longer silence than this.
 	Hold = 50 * time.Second
