@@ -85,10 +85,12 @@ forward that single route over TLS. Never expose the console on it. The proxy mu
   for 50 seconds
 - limit the request rate per client.
 
-The button sends a form to `POST /fleet/device/refresh`. Forward it only behind
-the same authentication as the console, and pass `Origin` or `Sec-Fetch-Site` so
-that the manager can refuse a form on another website. A proxy that removes those
-headers must enforce the origin itself.
+The button sends an empty form to the page it is on, as `POST /fleet/device`.
+Forward it only behind the same authentication as the console, and pass
+`Sec-Fetch-Site` so that the manager can refuse a form on another website. A proxy
+that removes this header must itself require the value `same-origin`. Don't check
+`Origin` instead: browsers send `null` there when the console's referrer policy is
+`no-referrer`.
 
 ## Wire format v1
 

@@ -392,7 +392,7 @@ func TestRefreshButton(t *testing.T) {
 		}
 		return html.UnescapeString(w.Body.String())
 	}
-	if body := page(&testLive{}, edgeQuery); !strings.Contains(body, `method="post" action="/fleet/device/refresh`+edgeQuery+`"`) ||
+	if body := page(&testLive{}, edgeQuery); !strings.Contains(body, `method="post" action="/fleet/device`+edgeQuery+`"`) ||
 		!strings.Contains(body, `<button type="submit">Refresh now</button>`) {
 		t.Fatal(body)
 	}
@@ -414,7 +414,7 @@ func TestRefreshButton(t *testing.T) {
 
 func TestRefreshRequest(t *testing.T) {
 	post := func(l *testLive, query string, header ...string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("POST", "https://beacon.example.test/fleet/device/refresh"+query, nil)
+		r := httptest.NewRequest("POST", "https://beacon.example.test/fleet/device"+query, nil)
 		for i := 0; i < len(header); i += 2 {
 			r.Header.Set(header[i], header[i+1])
 		}
@@ -447,9 +447,9 @@ func TestRefreshRequest(t *testing.T) {
 			t.Error(name, w.Code, l.asked)
 		}
 	}
-	// Following a link must never contact a switch.
+	// Opening the page must never contact a switch.
 	l := &testLive{}
-	if w := liveRequest(l, httptest.NewRequest("GET", "/fleet/device/refresh"+edgeQuery, nil)); w.Code != http.StatusMethodNotAllowed || len(l.asked) != 0 {
+	if w := liveRequest(l, httptest.NewRequest("GET", "/fleet/device"+edgeQuery, nil)); w.Code != http.StatusOK || len(l.asked) != 0 {
 		t.Error(w.Code, l.asked)
 	}
 }

@@ -38,14 +38,17 @@ type LiveSource interface {
 func MountFleet(mux *http.ServeMux, source FleetSource, agents LiveSource) {
 	h := fleetHandler{source, agents}
 	mux.Handle("/fleet", h)
-	mux.Handle("/fleet/device", h)
-	// A browser sends Origin or Sec-Fetch-Site with every cross-site form post.
-	mux.Handle(refreshPath, http.NewCrossOriginProtection().Handler(http.HandlerFunc(h.refresh)))
+	mux.Handle(devicePath, h)
+	if agents != nil {
+		// The button posts to its own page, so a proxy exposes no extra path. A
+		// browser sends Origin or Sec-Fetch-Site with every cross-site form post.
+		mux.Handle("POST "+devicePath, http.NewCrossOriginProtection().Handler(http.HandlerFunc(h.refresh)))
+	}
 	mux.HandleFunc("/fleet/source", serveSource)
 }
 
 const (
-	refreshPath    = "/fleet/device/refresh"
+	devicePath     = "/fleet/device"
 	refreshTimeout = 35 * time.Second
 )
 
@@ -68,18 +71,13 @@ type fleetHandler struct {
 // page has no script, so the browser's own progress indicator covers the wait.
 func (h fleetHandler) refresh(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", "POST")
-		http.Error(w, "Use the refresh button on a switch page.", http.StatusMethodNotAllowed)
-		return
-	}
 	q, ok := fleetQuery(r.URL.RawQuery, true)
 	if !ok || q.Has("sample") || len(r.Header.Values("X-Ctx-Org-Id")) > 1 {
 		http.Error(w, "Invalid switch identity.", http.StatusBadRequest)
 		return
 	}
 	key := fleet.Key{Site: q.Get("site"), Target: q.Get("target")}
-	if h.source == nil || h.live == nil || q.Get("org") != resolveOrg(r) || !h.assigned(r.Context(), q.Get("org"), key) {
+	if h.source == nil || q.Get("org") != resolveOrg(r) || !h.assigned(r.Context(), q.Get("org"), key) {
 		http.Error(w, "This switch has no live refresh.", http.StatusNotFound)
 		return
 	}
@@ -99,7 +97,7 @@ func (h fleetHandler) refresh(w http.ResponseWriter, r *http.Request) {
 		outcome = "older"
 	}
 	q.Set("refresh", outcome)
-	w.Header().Set("Location", "/fleet/device?"+q.Encode())
+	w.Header().Set("Location", devicePath+"?"+q.Encode())
 	w.WriteHeader(http.StatusSeeOther)
 }
 
@@ -215,7 +213,7 @@ func fleetDetailURL(q url.Values, d *fleet.Device) string {
 	link.Set("org", d.Org)
 	link.Set("site", d.Site)
 	link.Set("target", d.TargetID)
-	return "/fleet/device?" + link.Encode()
+	return devicePath + "?" + link.Encode()
 }
 
 func fleetBackURL(q url.Values, locked bool) string {
@@ -240,7 +238,7 @@ func (h fleetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Use GET to view the fleet.", http.StatusMethodNotAllowed)
 		return
 	}
-	detail := r.URL.Path == "/fleet/device"
+	detail := r.URL.Path == devicePath
 	q, ok := fleetQuery(r.URL.RawQuery, detail)
 	page, size, err := parsePaging(q)
 	if !ok || err != nil || len(r.Header.Values("X-Ctx-Org-Id")) > 1 {
@@ -295,7 +293,7 @@ func (h fleetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					if assigned {
 						link := maps.Clone(q)
 						link.Del("refresh")
-						p.RefreshURL, p.AgentOnline = refreshPath+"?"+link.Encode(), online
+						p.RefreshURL, p.AgentOnline = devicePath+"?"+link.Encode(), online
 					}
 				}
 				p.render(w, http.StatusOK)
