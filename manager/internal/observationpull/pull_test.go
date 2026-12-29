@@ -308,7 +308,10 @@ func TestInvalidResponses(t *testing.T) {
 	if _, err := openDelivery([]byte(good), testSite, signingKey, now); err == nil {
 		t.Error("wrong key accepted")
 	}
-	for _, bad := range []string{`{"event_id":"evt-1"}`, `{"event_id":"wrong","duplicate":true}`, `{"event_id":"evt-1","duplicate":null}`, `{"event_id":"evt-1","duplicate":false,"duplicate":true}`, `{"event_id":"evt-1","duplicate":false,"extra":1}`} {
+	if e, err := receipt([]byte(`{"event_id":"","duplicate":false,"superseded":true}`)); err != nil || !e.Superseded {
+		t.Error("a reading older than a live refresh must finish the pickup", e, err)
+	}
+	for _, bad := range []string{`{"event_id":"evt-1","duplicate":false,"superseded":true}`, `{"event_id":"","duplicate":true,"superseded":true}`, `{"event_id":""}`, `{"event_id":"evt-1"}`, `{"event_id":"wrong","duplicate":true}`, `{"event_id":"evt-1","duplicate":null}`, `{"event_id":"evt-1","duplicate":false,"duplicate":true}`, `{"event_id":"evt-1","duplicate":false,"extra":1}`} {
 		if _, err := receipt([]byte(bad)); err == nil {
 			t.Fatal("invalid receipt accepted")
 		}

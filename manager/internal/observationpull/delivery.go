@@ -121,6 +121,10 @@ func receipt(raw []byte) (*fleet.Receipt, error) {
 	fields := parse(raw)
 	event := fields.text("event_id")
 	duplicate := string(fields["duplicate"])
+	// A live refresh can store a newer reading before this one is delivered.
+	if len(fields) == 3 && string(fields["superseded"]) == "true" && event == "" && duplicate == "false" {
+		return &fleet.Receipt{Superseded: true}, nil
+	}
 	if len(fields) != 2 || !eventID.MatchString(event) || (duplicate != "true" && duplicate != "false") {
 		return nil, errors.New("unverified manager receipt")
 	}

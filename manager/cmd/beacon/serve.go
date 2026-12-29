@@ -24,8 +24,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/MTG-Thomas/beacon/manager/internal/agentwire"
 	"github.com/MTG-Thomas/beacon/manager/internal/enroll"
 	"github.com/MTG-Thomas/beacon/manager/internal/fleet"
+	"github.com/MTG-Thomas/beacon/manager/internal/live"
 	"github.com/MTG-Thomas/beacon/manager/internal/metrics"
 	"github.com/MTG-Thomas/beacon/manager/internal/northbound"
 	"github.com/MTG-Thomas/beacon/manager/internal/store"
@@ -158,9 +160,15 @@ func buildMux(d muxDeps) *http.ServeMux {
 	web.MountWithAdmin(mux, d.store, d.networks, d.probes)
 	if d.fleet != nil {
 		mux.Handle(fleet.Path, d.fleet)
-		web.MountFleet(mux, d.fleet)
+		// A nil *Hub in the interface would look like a live source.
+		var agents web.LiveSource
+		if hub := live.New(d.fleet, d.fleet.Agents()); hub != nil {
+			mux.Handle(agentwire.Path, hub)
+			agents = hub
+		}
+		web.MountFleet(mux, d.fleet, agents)
 	} else {
-		web.MountFleet(mux, nil)
+		web.MountFleet(mux, nil, nil)
 	}
 	return mux
 }

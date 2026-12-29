@@ -4,17 +4,20 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/MTG-Thomas/beacon/manager/internal/fleet"
 	"github.com/MTG-Thomas/beacon/manager/internal/inventory"
+	"github.com/MTG-Thomas/beacon/manager/internal/live"
 )
 
 // FleetSource joins assigned switches and their latest observations. It never
@@ -23,16 +26,92 @@ type FleetSource interface {
 	Fleet(ctx context.Context, org string, detail fleet.Key) ([]fleet.Device, error)
 }
 
+// LiveSource reads one assigned switch on request through its site agent.
+type LiveSource interface {
+	Online(fleet.Key) (assigned, online bool)
+	Refresh(context.Context, fleet.Key) error
+}
+
 // MountFleet adds the read-only switch views alongside MountWithAdmin. A nil
 // source keeps navigation usable when the manager has no site configuration.
-func MountFleet(mux *http.ServeMux, source FleetSource) {
-	h := fleetHandler{source}
+// A nil live source leaves out the refresh button.
+func MountFleet(mux *http.ServeMux, source FleetSource, agents LiveSource) {
+	h := fleetHandler{source, agents}
 	mux.Handle("/fleet", h)
 	mux.Handle("/fleet/device", h)
+	// A browser sends Origin or Sec-Fetch-Site with every cross-site form post.
+	mux.Handle(refreshPath, http.NewCrossOriginProtection().Handler(http.HandlerFunc(h.refresh)))
 	mux.HandleFunc("/fleet/source", serveSource)
 }
 
-type fleetHandler struct{ source FleetSource }
+const (
+	refreshPath    = "/fleet/device/refresh"
+	refreshTimeout = 35 * time.Second
+)
+
+// Outcomes of a refresh, shown once on the switch page it returns to.
+var refreshNotes = map[string]string{
+	"done":    "",
+	"offline": "Couldn't refresh. The agent at this site isn't connected, so this is the last reading.",
+	"login":   "Couldn't refresh. The agent has no working login for this switch, so this is the last reading.",
+	"timeout": "Couldn't refresh. The switch took too long to answer, so this is the last reading.",
+	"failed":  "Couldn't refresh. The switch couldn't be read, so this is the last reading.",
+}
+
+type fleetHandler struct {
+	source FleetSource
+	live   LiveSource
+}
+
+// refresh waits for the new reading and then returns to the switch page. The
+// page has no script, so the browser's own progress indicator covers the wait.
+func (h fleetHandler) refresh(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "Use the refresh button on a switch page.", http.StatusMethodNotAllowed)
+		return
+	}
+	q, ok := fleetQuery(r.URL.RawQuery, true)
+	if !ok || q.Has("sample") || len(r.Header.Values("X-Ctx-Org-Id")) > 1 {
+		http.Error(w, "Invalid switch identity.", http.StatusBadRequest)
+		return
+	}
+	key := fleet.Key{Site: q.Get("site"), Target: q.Get("target")}
+	if h.source == nil || h.live == nil || q.Get("org") != resolveOrg(r) || !h.assigned(r.Context(), q.Get("org"), key) {
+		http.Error(w, "This switch has no live refresh.", http.StatusNotFound)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), refreshTimeout)
+	defer cancel()
+	outcome := "failed"
+	switch err := h.live.Refresh(ctx, key); {
+	case err == nil:
+		outcome = "done"
+	case errors.Is(err, live.ErrOffline):
+		outcome = "offline"
+	case errors.Is(err, live.ErrLogin):
+		outcome = "login"
+	case errors.Is(err, live.ErrTimeout):
+		outcome = "timeout"
+	}
+	q.Set("refresh", outcome)
+	w.Header().Set("Location", "/fleet/device?"+q.Encode())
+	w.WriteHeader(http.StatusSeeOther)
+}
+
+// assigned confirms that the organization owns the switch before contacting it.
+func (h fleetHandler) assigned(ctx context.Context, org string, key fleet.Key) bool {
+	if ok, _ := h.live.Online(key); !ok {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, listTimeout)
+	defer cancel()
+	devices, err := h.source.Fleet(ctx, org, key)
+	return err == nil && slices.ContainsFunc(devices, func(d fleet.Device) bool {
+		return d.Org == org && d.Site == key.Site && d.TargetID == key.Target
+	})
+}
 
 type fleetRow struct {
 	*fleet.Device
@@ -54,6 +133,9 @@ type fleetPage struct {
 	AttentionURL                   string
 	PrevURL, NextURL, FirstURL     string
 	BackURL, ClearURL              string
+	// RefreshURL is empty when no agent serves the switch.
+	RefreshURL, RefreshNote string
+	AgentOnline             bool
 }
 
 // Parse the entire query so malformed or duplicate parameters cannot silently
@@ -85,6 +167,10 @@ func fleetQuery(raw string, detail bool) (url.Values, bool) {
 			}
 		case "drift":
 			if !slices.Contains([]string{"", "match", "drift", "unknown", "unmanaged"}, v) {
+				return nil, false
+			}
+		case "refresh":
+			if _, known := refreshNotes[v]; !detail || !known {
 				return nil, false
 			}
 		case "from":
@@ -140,6 +226,7 @@ func fleetBackURL(q url.Values, locked bool) string {
 	}
 	link.Del("from")
 	link.Del("target")
+	link.Del("refresh")
 	return fleetURL(link)
 }
 
@@ -199,6 +286,15 @@ func (h fleetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if d.Org == p.Org && d.Site == q.Get("site") && d.TargetID == q.Get("target") {
 				p.Device = deviceDetail(d)
 				p.Title = d.TargetID
+				p.RefreshNote = refreshNotes[q.Get("refresh")]
+				if h.live != nil && !p.Sample {
+					assigned, online := h.live.Online(key)
+					if assigned {
+						link := maps.Clone(q)
+						link.Del("refresh")
+						p.RefreshURL, p.AgentOnline = refreshPath+"?"+link.Encode(), online
+					}
+				}
 				p.render(w, http.StatusOK)
 				return
 			}

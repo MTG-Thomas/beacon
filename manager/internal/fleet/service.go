@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -25,8 +26,11 @@ const (
 
 var (
 	ErrConflict = errors.New("fleet: claim or observation conflict")
-	runPattern  = regexp.MustCompile("^[A-Za-z0-9_-]{1,96}$")
-	oidPattern  = regexp.MustCompile("^[.]?[0-2]([.][0-9]{1,10})+$")
+	// ErrSuperseded reports a valid observation that arrived after a newer one,
+	// for example a scheduled reading delivered after a live refresh.
+	ErrSuperseded = errors.New("fleet: a newer observation is already stored")
+	runPattern    = regexp.MustCompile("^[A-Za-z0-9_-]{1,96}$")
+	oidPattern    = regexp.MustCompile("^[.]?[0-2]([.][0-9]{1,10})+$")
 )
 
 type Key struct{ Site, Target string }
@@ -40,6 +44,15 @@ type Sample struct {
 type Receipt struct {
 	EventID   string `json:"event_id"`
 	Duplicate bool   `json:"duplicate"`
+	// Superseded readings change nothing and have no event.
+	Superseded bool `json:"superseded,omitempty"`
+}
+
+// Agent is an enrolled site agent and the only switches it may read.
+type Agent struct {
+	ID        string
+	PublicKey ed25519.PublicKey
+	Targets   []Key
 }
 type Store interface {
 	RegisterFleet(context.Context, []Device) error
@@ -51,6 +64,7 @@ type Service struct {
 	keys    map[string][]byte
 	devices map[Key]Device
 	ordered []Device
+	agents  []Agent
 	now     func() time.Time
 }
 
@@ -227,32 +241,63 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", 401)
 		return
 	}
-	e, ok := freshEnvelope(raw, s.now())
-	if !ok {
-		http.Error(w, "invalid or expired observation", 400)
-		return
-	}
-	d, ok := s.devices[Key{site, e.TargetID}]
-	if !ok || d.Protocol == "direct" || e.Protocol != d.Protocol || e.Target != d.IP {
-		http.Error(w, "unassigned target", 403)
-		return
-	}
-	sample, ok := parseSample(e, d)
-	if !ok {
-		http.Error(w, "incomplete or mismatched observation", 422)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-	receipt, err := s.db.Record(ctx, d, run, sha256.Sum256(raw), sample)
-	if errors.Is(err, ErrConflict) {
-		http.Error(w, "observation conflict", 409)
-		return
-	}
-	if err != nil {
-		http.Error(w, "store unavailable", 503)
+	receipt, refused := s.accept(r.Context(), site, run, raw)
+	if refused != nil {
+		http.Error(w, refused.message, refused.code)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(receipt)
+}
+
+type refusal struct {
+	code    int
+	message string
+}
+
+func (r *refusal) Error() string { return "fleet: " + r.message }
+
+// accept checks an authenticated observation against its claim and stores it.
+func (s *Service) accept(ctx context.Context, site, run string, raw []byte) (Receipt, *refusal) {
+	var none Receipt
+	e, ok := freshEnvelope(raw, s.now())
+	if !ok {
+		return none, &refusal{400, "invalid or expired observation"}
+	}
+	d, ok := s.devices[Key{site, e.TargetID}]
+	if !ok || d.Protocol == "direct" || e.Protocol != d.Protocol || e.Target != d.IP {
+		return none, &refusal{403, "unassigned target"}
+	}
+	sample, ok := parseSample(e, d)
+	if !ok {
+		return none, &refusal{422, "incomplete or mismatched observation"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	receipt, err := s.db.Record(ctx, d, run, sha256.Sum256(raw), sample)
+	switch {
+	case errors.Is(err, ErrSuperseded):
+		return Receipt{Superseded: true}, nil
+	case errors.Is(err, ErrConflict):
+		return none, &refusal{409, "observation conflict"}
+	case err != nil:
+		return none, &refusal{503, "store unavailable"}
+	}
+	return receipt, nil
+}
+
+// Agents lists the site agents that the manifest enrolls.
+func (s *Service) Agents() []Agent { return s.agents }
+
+// AcceptLive stores an observation that an authenticated agent collected for
+// one request. It must name that switch and have been read after the request.
+func (s *Service) AcceptLive(ctx context.Context, key Key, run string, asked time.Time, raw []byte) error {
+	e, ok := freshEnvelope(raw, s.now())
+	if !ok || e.TargetID != key.Target || e.ObservedAt.Before(asked.Add(-30*time.Second)) {
+		return &refusal{400, "observation does not answer the request"}
+	}
+	if _, refused := s.accept(ctx, key.Site, run, raw); refused != nil {
+		return refused
+	}
+	return nil
 }

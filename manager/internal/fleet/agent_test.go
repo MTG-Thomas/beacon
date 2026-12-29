@@ -1,0 +1,83 @@
+package fleet
+
+import (
+	"encoding/base64"
+	"strings"
+	"testing"
+	"time"
+)
+
+var agentKey = base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32)))
+
+func withAgents(agents string) string {
+	return strings.Replace(config, `"templates":`, `"agents":[`+agents+`],"templates":`, 1)
+}
+
+func TestAgentEnrollment(t *testing.T) {
+	good := `{"id":"lab-agent","public_key":"` + agentKey + `","targets":[{"site":"lab","target_id":"one"}]}`
+	s, err := Open(t.Context(), new(fake), strings.NewReader(withAgents(good)), keys, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := s.Agents(); len(a) != 1 || a[0].ID != "lab-agent" || len(a[0].Targets) != 1 || a[0].Targets[0] != (Key{"lab", "one"}) {
+		t.Fatal(a)
+	}
+	if s, _ := service(t); s.Agents() != nil {
+		t.Fatal("agents without enrollment")
+	}
+	second := strings.Replace(good, "lab-agent", "other", 1)
+	for name, agents := range map[string]string{
+		"duplicate agent":  good + "," + good,
+		"shared key":       good + "," + strings.Replace(second, `"one"`, `"two"`, 1),
+		"shared switch":    good + "," + strings.Replace(second, agentKey, base64.StdEncoding.EncodeToString([]byte(strings.Repeat("m", 32))), 1),
+		"unknown switch":   strings.Replace(good, `"one"`, `"none"`, 1),
+		"SNMP switch":      strings.Replace(good, `"one"`, `"two"`, 1),
+		"direct claim":     strings.Replace(good, `"site":"lab"`, `"site":"other"`, 1),
+		"no switches":      strings.Replace(good, `{"site":"lab","target_id":"one"}`, "", 1),
+		"short key":        strings.Replace(good, agentKey, "YWJj", 1),
+		"address in claim": strings.Replace(good, `"target_id":"one"`, `"target_id":"one","ip":"192.0.2.9"`, 1),
+	} {
+		if _, err := Open(t.Context(), new(fake), strings.NewReader(withAgents(agents)), keys, nil); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
+
+func TestLiveObservationMustAnswerTheRequest(t *testing.T) {
+	s, f := service(t)
+	at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC) // when poll was observed
+	key := Key{"lab", "one"}
+	if err := s.AcceptLive(t.Context(), key, "live-1", at, []byte(poll)); err != nil || f.calls != 1 {
+		t.Fatal(err, f.calls)
+	}
+	for name, tc := range map[string]struct {
+		key  Key
+		at   time.Time
+		body string
+	}{
+		"older reading": {key, at.Add(31 * time.Second), poll},
+		"other switch":  {Key{"lab", "two"}, at, poll},
+		"other site":    {Key{"other", "one"}, at, poll},
+		"wrong serial":  {key, at, strings.Replace(poll, "SN1", "SN9", 1)},
+		"wrong address": {key, at, strings.Replace(poll, "192.0.2.1", "192.0.2.9", 1)},
+		"empty":         {key, at, ""},
+	} {
+		if err := s.AcceptLive(t.Context(), tc.key, "live-2", tc.at, []byte(tc.body)); err == nil || f.calls != 1 {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	// A newer reading already stored is a success for whoever asked.
+	f.err = ErrSuperseded
+	if err := s.AcceptLive(t.Context(), key, "live-3", at, []byte(poll)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLateScheduledReadingIsAcknowledged(t *testing.T) {
+	s, f := service(t)
+	f.err = ErrSuperseded
+	receipt, refused := s.accept(t.Context(), "lab", "round-1", []byte(poll))
+	if refused != nil || receipt != (Receipt{Superseded: true}) {
+		t.Fatal(receipt, refused)
+	}
+}

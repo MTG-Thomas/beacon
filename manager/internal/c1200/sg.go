@@ -227,7 +227,7 @@ func (c *Client) loginSG(ctx context.Context, prefix, user, password string) ([]
 		return nil, err
 	}
 	if _, err := parseSGLoginDocument(doc); err != nil {
-		return nil, fmt.Errorf("sg: login: %w", err)
+		return nil, loginError{fmt.Errorf("sg: login: %w", err)}
 	}
 	sid := strings.TrimSpace(headers.Get("sessionID"))
 	if len(sid) > 256 {

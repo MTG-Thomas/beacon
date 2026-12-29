@@ -85,7 +85,7 @@ func TestFleetReceiptsAndOwnership(t *testing.T) {
 	}
 	older := v
 	older.ObservedAt = v.ObservedAt.Add(-time.Second)
-	if _, err := db.Record(ctx, d, "r2", digest, older); !errors.Is(err, fleet.ErrConflict) {
+	if _, err := db.Record(ctx, d, "r2", digest, older); !errors.Is(err, fleet.ErrSuperseded) {
 		t.Fatal("accepted older sample", err)
 	}
 

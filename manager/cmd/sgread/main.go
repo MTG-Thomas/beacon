@@ -17,9 +17,9 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"strings"
 	"time"
 
+	"github.com/MTG-Thomas/beacon/manager/internal/collection"
 	"github.com/MTG-Thomas/beacon/manager/internal/sg300"
 )
 
@@ -84,101 +84,17 @@ func run(args []string, out io.Writer) error {
 		}
 		return err
 	}
-	enc := json.NewEncoder(out)
 	if !*snapshot {
+		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(res)
 	}
-	return writeSGSnapshot(enc, host, *pin, res)
-}
-
-var (
-	snapshotID           = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	serialID             = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`)
-	sgModelID            = regexp.MustCompile(`^(?:SG300-28PP|SG300-28)$`)
-	firmwareID           = regexp.MustCompile(`^[0-9]{1,5}(\.[0-9]{1,5}){2,3}$`)
-	portID               = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9./:_-]{0,63}$`)
-	sgModelInDescription = regexp.MustCompile(`\b(?:SG300-28PP|SG300-28)\b`)
-)
-
-type snapshotPort struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
-}
-
-// writeSGSnapshot projects only the bounded poll fields. Do not forward the
-// driver result, which includes trust and session metadata.
-func writeSGSnapshot(enc *json.Encoder, host, pin string, res sg300.SGSnapshotResult) error {
-	if !res.LoggedOut || res.ObservedPinSHA256 == "" || !strings.EqualFold(strings.TrimSpace(pin), res.ObservedPinSHA256) {
-		return fmt.Errorf("snapshot requires a pinned read with confirmed logout")
-	}
-	if res.ObservedAt.IsZero() {
-		return fmt.Errorf("missing snapshot observation time")
-	}
-	model, err := snapshotModel(res.System)
+	body, err := collection.SGSnapshot(host, *pin, res)
 	if err != nil {
 		return err
 	}
-	info := res.System
-	ports, err := reportedPorts(res.Ports)
-	if err != nil {
-		return err
-	}
-	return enc.Encode(map[string]any{
-		"schema_version": 1, "target_id": res.TargetID, "target": host,
-		"observed_at": res.ObservedAt.UTC(), "protocol": "sg-xml",
-		"fields": map[string]any{
-			"name": info.SystemName, "serial": info.SerialNumber, "model": model,
-			"firmware": info.FirmwareVersion, "ports": ports,
-		},
-	})
+	_, err = out.Write(body)
+	return err
 }
 
-func snapshotModel(info sg300.SystemInfo) (string, error) {
-	description := strings.ToUpper(strings.TrimSpace(info.SystemDescription))
-	matches := sgModelInDescription.FindAllString(description, -1)
-	unique := make(map[string]bool, len(matches))
-	for _, match := range matches {
-		unique[match] = true
-	}
-	if len(unique) != 1 {
-		return "", fmt.Errorf("invalid snapshot system identity or firmware")
-	}
-	var model string
-	for match := range unique {
-		model = match
-	}
-	if len(info.SystemName) > 128 || !snapshotID.MatchString(info.SystemName) || !serialID.MatchString(info.SerialNumber) ||
-		!sgModelID.MatchString(model) || !firmwareID.MatchString(info.FirmwareVersion) {
-		return "", fmt.Errorf("invalid snapshot system identity or firmware")
-	}
-	return model, nil
-}
-
-func reportedPorts(interfaces []sg300.SGSnapshotPort) ([]snapshotPort, error) {
-	if len(interfaces) == 0 || len(interfaces) > 256 {
-		return nil, fmt.Errorf("snapshot requires 1 to 256 interfaces")
-	}
-	ports := make([]snapshotPort, 0, len(interfaces))
-	seen := make(map[string]bool, len(interfaces))
-	for _, iface := range interfaces {
-		key := strings.ToLower(iface.Name)
-		if !portID.MatchString(iface.Name) || seen[key] {
-			return nil, fmt.Errorf("invalid or duplicate snapshot interface name")
-		}
-		seen[key] = true
-		var status string
-		switch strings.ToLower(iface.Status) {
-		case "1", "up":
-			status = "up"
-		case "2", "down":
-			status = "down"
-		case "", "6", "unknown":
-			status = "unknown"
-		default:
-			return nil, fmt.Errorf("invalid snapshot interface status")
-		}
-		ports = append(ports, snapshotPort{Name: iface.Name, Status: status})
-	}
-	return ports, nil
-}
+var snapshotID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
