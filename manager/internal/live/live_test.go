@@ -322,6 +322,35 @@ func TestShutdownEndsIdlePolls(t *testing.T) {
 	}
 }
 
+func TestShutdownEndsOpenRefreshes(t *testing.T) {
+	s := start(t, func(h *Hub) { h.hold, h.answer = time.Minute, time.Minute })
+	go s.send(context.Background(), agentwire.Request{Op: agentwire.OpPoll})
+	s.online()
+	done := make(chan error, 1)
+	go func() { done <- s.hub.Refresh(context.Background(), edge) }()
+	for range 200 {
+		s.hub.mu.Lock()
+		open := len(s.hub.agents["lab-agent"].open)
+		s.hub.mu.Unlock()
+		if open == 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	s.hub.stop()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrOffline) {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a refresh outlived the shutdown")
+	}
+	if err := s.hub.Refresh(t.Context(), closet); !errors.Is(err, ErrOffline) {
+		t.Fatal("accepted a refresh while stopping", err)
+	}
+}
+
 func TestReplayMemoryIsBounded(t *testing.T) {
 	hub := New(&intake{}, []fleet.Agent{{ID: "a", Targets: []fleet.Key{edge}}})
 	a, now := hub.agents["a"], time.Now()
@@ -353,6 +382,12 @@ func TestReadingAgentStaysOnline(t *testing.T) {
 		if taken {
 			if _, online := s.hub.Online(edge); !online {
 				t.Fatal("an agent that is reading looks offline")
+			}
+			s.hub.mu.Lock()
+			s.hub.now = func() time.Time { return time.Now().Add(answerWithin + 3*reconnectWithin) }
+			s.hub.mu.Unlock()
+			if _, online := s.hub.Online(edge); online {
+				t.Fatal("an agent that never came back looks online")
 			}
 			return
 		}

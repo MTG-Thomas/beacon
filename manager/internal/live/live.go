@@ -109,9 +109,14 @@ func New(intake Intake, agents []fleet.Agent) *Hub {
 	return h
 }
 
-// An agent that reads as many switches as it can pauses its polls meanwhile.
+// An agent that reads as many switches as it can pauses its polls meanwhile,
+// but never for longer than one read may take.
 func (a *agent) online(now time.Time) bool {
-	return a.drop != nil || len(a.open) > 0 || (!a.lastSeen.IsZero() && now.Sub(a.lastSeen) < reconnectWithin)
+	quiet := reconnectWithin
+	if len(a.open) > 0 {
+		quiet += answerWithin
+	}
+	return a.drop != nil || now.Sub(a.lastSeen) < quiet
 }
 
 // Online reports whether an agent serves the switch and is connected now.
@@ -148,7 +153,7 @@ func (h *Hub) request(key fleet.Key) (*job, error) {
 		return a.open[key], nil
 	case now.Sub(a.done[key]) < repeatAfter:
 		return nil, nil
-	case !a.online(now):
+	case h.stopped || !a.online(now):
 		return nil, ErrOffline
 	}
 	id := make([]byte, 16)
@@ -265,15 +270,23 @@ func (h *Hub) unused(a *agent, stamp string, now time.Time) bool {
 	return true
 }
 
-// stop ends the idle polls, because a shutdown waits for open requests.
+// stop ends the idle polls and the refreshes, because a shutdown waits for open
+// requests and accepts no new one that could bring a reading.
 func (h *Hub) stop() {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.stopped = true
+	open := map[*job]*agent{}
 	for _, a := range h.agents {
 		if a.drop != nil {
 			a.drop()
 		}
+		for _, j := range a.open {
+			open[j] = a
+		}
+	}
+	h.mu.Unlock()
+	for j, a := range open {
+		h.finish(a, j, ErrOffline)
 	}
 }
 
