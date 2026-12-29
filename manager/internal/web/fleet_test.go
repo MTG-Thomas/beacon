@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/MTG-Thomas/beacon/manager/internal/fleet"
+	"github.com/MTG-Thomas/beacon/manager/internal/live"
 	"github.com/MTG-Thomas/beacon/manager/internal/portstate"
 )
 
@@ -33,7 +34,7 @@ func (s *testFleet) Fleet(ctx context.Context, org string, _ fleet.Key) ([]fleet
 
 func fleetMux(s FleetSource) http.Handler {
 	mux := http.NewServeMux()
-	MountFleet(mux, s)
+	MountFleet(mux, s, nil)
 	return mux
 }
 
@@ -355,5 +356,100 @@ func TestFleetEmptyAndFailureStates(t *testing.T) {
 		if code != tc.code || !strings.Contains(body, tc.want) || strings.Contains(body, "SECRET") || strings.Contains(body, "<script") {
 			t.Errorf("fleet = %d %s", code, body)
 		}
+	}
+}
+
+type testLive struct {
+	offline bool
+	err     error
+	asked   []fleet.Key
+}
+
+func (l *testLive) Online(k fleet.Key) (bool, bool) { return k.Target == "edge-1", !l.offline }
+func (l *testLive) Refresh(ctx context.Context, k fleet.Key) error {
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("missing refresh deadline")
+	}
+	l.asked = append(l.asked, k)
+	return l.err
+}
+
+const edgeQuery = "?org=acme&site=east&target=edge-1"
+
+func liveRequest(l LiveSource, r *http.Request) *httptest.ResponseRecorder {
+	mux := http.NewServeMux()
+	MountFleet(mux, sampleFleet(), l)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	return w
+}
+
+func TestRefreshButton(t *testing.T) {
+	page := func(l LiveSource, query string) string {
+		w := liveRequest(l, httptest.NewRequest("GET", "/fleet/device"+query, nil))
+		if w.Code != http.StatusOK {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return html.UnescapeString(w.Body.String())
+	}
+	if body := page(&testLive{}, edgeQuery); !strings.Contains(body, `method="post" action="/fleet/device/refresh`+edgeQuery+`"`) ||
+		!strings.Contains(body, `<button type="submit">Refresh now</button>`) {
+		t.Fatal(body)
+	}
+	if body := page(&testLive{offline: true}, edgeQuery); !strings.Contains(body, `<button type="submit" disabled>`) || !strings.Contains(body, "isn't connected") {
+		t.Fatal(body)
+	}
+	if body := page(nil, edgeQuery); strings.Contains(body, "Refresh now") {
+		t.Fatal("offered a refresh without an agent")
+	}
+	// The outcome shows once. It must not follow the reader to other pages.
+	body := page(&testLive{}, edgeQuery+"&refresh=timeout")
+	if !strings.Contains(body, "took too long") || strings.Contains(body, "refresh=timeout") {
+		t.Fatal(body)
+	}
+	if w := liveRequest(&testLive{}, httptest.NewRequest("GET", "/fleet/device"+edgeQuery+"&refresh=other", nil)); w.Code != http.StatusBadRequest {
+		t.Fatal(w.Code)
+	}
+}
+
+func TestRefreshRequest(t *testing.T) {
+	post := func(l *testLive, query string, header ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "https://beacon.example.test/fleet/device/refresh"+query, nil)
+		for i := 0; i < len(header); i += 2 {
+			r.Header.Set(header[i], header[i+1])
+		}
+		return liveRequest(l, r)
+	}
+	for outcome, err := range map[string]error{
+		"done": nil, "offline": live.ErrOffline, "login": live.ErrLogin, "timeout": live.ErrTimeout, "failed": live.ErrFailed, "older": live.ErrOlder,
+	} {
+		l := &testLive{err: err}
+		w := post(l, edgeQuery, "Sec-Fetch-Site", "same-origin")
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/fleet/device"+strings.Replace(edgeQuery, "&site", "&refresh="+outcome+"&site", 1) ||
+			len(l.asked) != 1 || l.asked[0] != (fleet.Key{Site: "east", Target: "edge-1"}) {
+			t.Error(outcome, w.Code, w.Header().Get("Location"), l.asked)
+		}
+	}
+	for name, tc := range map[string]struct {
+		query  string
+		header []string
+		code   int
+	}{
+		"another site's form": {edgeQuery, []string{"Sec-Fetch-Site", "cross-site"}, 403},
+		"another origin":      {edgeQuery, []string{"Origin", "https://evil.example.test"}, 403},
+		"no agent":            {"?org=acme&site=east&target=edge-2", nil, 404},
+		"wrong organization":  {"?org=third&site=east&target=edge-1", nil, 404},
+		"locked organization": {edgeQuery, []string{"X-Ctx-Org-Id", "other"}, 404},
+		"incomplete":          {"?org=acme&target=edge-1", nil, 400},
+	} {
+		l := &testLive{}
+		if w := post(l, tc.query, tc.header...); w.Code != tc.code || len(l.asked) != 0 {
+			t.Error(name, w.Code, l.asked)
+		}
+	}
+	// Following a link must never contact a switch.
+	l := &testLive{}
+	if w := liveRequest(l, httptest.NewRequest("GET", "/fleet/device/refresh"+edgeQuery, nil)); w.Code != http.StatusMethodNotAllowed || len(l.asked) != 0 {
+		t.Error(w.Code, l.asked)
 	}
 }

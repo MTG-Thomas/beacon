@@ -194,7 +194,7 @@ caption { text-align: left; margin-bottom: .5rem; }
   height: 2.625rem;
 }
 .fleet-filters input[readonly] { background: var(--surface); }
-.fleet-filters button {
+.fleet-filters button, .refresh button {
   font-weight: 600;
   background: var(--accent);
   color: var(--bg);
@@ -202,7 +202,10 @@ caption { text-align: left; margin-bottom: .5rem; }
   padding-inline: 1.25rem;
   cursor: pointer;
 }
-.fleet-filters button:hover { filter: brightness(.9); }
+.fleet-filters button:hover, .refresh button:enabled:hover { filter: brightness(.9); }
+.refresh { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin: 0 0 1rem; }
+.refresh button { padding: .5rem 1rem; font: inherit; font-weight: 600; border: 1px solid var(--accent); border-radius: .375rem; }
+.refresh button:disabled { opacity: .55; cursor: not-allowed; }
 .fleet-filters a, .fleet-pager a, .fleet-back { display: inline-block; padding: .625rem .125rem; }
 .fleet-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: .625rem; }
 .fleet-table caption { padding: .625rem .75rem; margin: 0; caption-side: bottom; }

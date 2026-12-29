@@ -117,7 +117,10 @@ AND c.ip=$6 AND c.protocol=$7 AND c.protocol<>'direct' FOR UPDATE OF n,c`,
 		if err := json.Unmarshal(prior, &v); err != nil {
 			return none, err
 		}
-		if !sample.ObservedAt.After(v.ObservedAt) {
+		if sample.ObservedAt.Before(v.ObservedAt) {
+			return none, fleet.ErrSuperseded
+		}
+		if sample.ObservedAt.Equal(v.ObservedAt) {
 			return none, fleet.ErrConflict
 		}
 	}

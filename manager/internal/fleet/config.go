@@ -3,6 +3,7 @@ package fleet
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -22,8 +23,19 @@ const (
 )
 
 type manifest struct {
-	Sites     []site     `json:"sites"`
-	Templates []template `json:"templates"`
+	Sites     []site        `json:"sites"`
+	Templates []template    `json:"templates"`
+	Agents    []agentRecord `json:"agents"`
+}
+
+// agentRecord enrolls one site agent. It may read only the listed switches.
+type agentRecord struct {
+	ID        string `json:"id"`
+	PublicKey string `json:"public_key"`
+	Targets   []struct {
+		Site   string `json:"site"`
+		Target string `json:"target_id"`
+	} `json:"targets"`
 }
 type site struct {
 	ID      string  `json:"id"`
@@ -200,6 +212,9 @@ func Open(ctx context.Context, db Store, r io.Reader, rawKeys string, jwtKeys ma
 			svc.ordered = append(svc.ordered, dev)
 		}
 	}
+	if svc.agents, err = openAgents(m.Agents, svc.devices); err != nil {
+		return nil, err
+	}
 	used := map[string]bool{}
 	for _, key := range jwtKeys {
 		used[string(key)] = true
@@ -222,4 +237,32 @@ func Open(ctx context.Context, db Store, r io.Reader, rawKeys string, jwtKeys ma
 		return nil, fmt.Errorf("fleet: register sites: %w", err)
 	}
 	return svc, nil
+}
+
+// openAgents binds each agent's public key to switches the manifest declares.
+// A switch has at most one agent, and a key identifies exactly one agent.
+func openAgents(records []agentRecord, devices map[Key]Device) ([]Agent, error) {
+	var agents []Agent
+	ids, keys, served := map[string]bool{}, map[string]bool{}, map[Key]bool{}
+	for i, r := range records {
+		key, err := base64.StdEncoding.Strict().DecodeString(r.PublicKey)
+		if err != nil || len(key) != ed25519.PublicKeySize || !idPattern.MatchString(r.ID) ||
+			ids[r.ID] || keys[string(key)] || len(r.Targets) == 0 {
+			return nil, fmt.Errorf("fleet: invalid or duplicate agent at index %d", i)
+		}
+		ids[r.ID], keys[string(key)] = true, true
+		a := Agent{ID: r.ID, PublicKey: key}
+		for _, t := range r.Targets {
+			k := Key{t.Site, t.Target}
+			d, ok := devices[k]
+			// An agent reads only these protocols. See cmd/beacon-agent.
+			if !ok || served[k] || d.Protocol != "c1200-xml" && d.Protocol != "sg-xml" {
+				return nil, fmt.Errorf("fleet: invalid or duplicate switch for agent at index %d", i)
+			}
+			served[k] = true
+			a.Targets = append(a.Targets, k)
+		}
+		agents = append(agents, a)
+	}
+	return agents, nil
 }

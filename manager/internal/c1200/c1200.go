@@ -139,6 +139,15 @@ var errNoRedirect = errors.New("c1200: redirects are not followed")
 // still completes) from every other failure (fail closed).
 var errDocumentTooLarge = errors.New("c1200: document too large")
 
+// ErrLogin matches a read whose login the switch answered but did not accept.
+// Retrying the same credentials could lock the account.
+var ErrLogin = errors.New("c1200: login was not accepted")
+
+type loginError struct{ error }
+
+func (e loginError) Unwrap() error        { return e.error }
+func (e loginError) Is(target error) bool { return target == ErrLogin }
+
 // Config wires one read-only C1200 client. Zero value is not usable:
 // BaseURL and TargetID are required.
 type Config struct {
@@ -951,7 +960,7 @@ func (c *Client) fetchSections(ctx context.Context, user, password string, queri
 	}
 	if !c.cfg.SG {
 		if _, _, err := parseDocument(loginDoc); err != nil {
-			return out, fmt.Errorf("c1200: login: %w", err)
+			return out, loginError{fmt.Errorf("c1200: login: %w", err)}
 		}
 	}
 	envs := make([]responseEnvelope, 0, len(queries))
@@ -1204,7 +1213,7 @@ func (c *Client) loginCBS(ctx context.Context, prefix, user, password string) ([
 	}
 	env, _, err := parseDocument(doc)
 	if err != nil {
-		return nil, fmt.Errorf("cbs: login: %w", err)
+		return nil, loginError{fmt.Errorf("cbs: login: %w", err)}
 	}
 	if strings.TrimSpace(env.Status.Code) != "0" {
 		return nil, errors.New("cbs: login: unexpected status")

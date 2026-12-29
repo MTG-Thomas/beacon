@@ -1,7 +1,6 @@
-package main
+package collection
 
 import (
-	"bytes"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -27,7 +26,7 @@ func TestSnapshotModelSG(t *testing.T) {
 		{"CBS250-24PP-4G 24-Port Gigabit PoE+ Smart Switch", "", false},
 	} {
 		info := sg300.SystemInfo{SystemName: "switch1", SystemDescription: tc.description, SerialNumber: "SER123", FirmwareVersion: "1.4.2.4"}
-		got, err := snapshotModel(info)
+		got, err := SGSnapshotModel(info)
 		if tc.ok && (err != nil || got != tc.want) {
 			t.Fatalf("description %q: got %q, %v; want %q", tc.description, got, err, tc.want)
 		}
@@ -37,7 +36,7 @@ func TestSnapshotModelSG(t *testing.T) {
 	}
 }
 
-func TestWriteSGSnapshot(t *testing.T) {
+func TestSGSnapshot(t *testing.T) {
 	now := time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)
 	pin := strings.Repeat("a", 64)
 	res := sg300.SGSnapshotResult{
@@ -48,12 +47,12 @@ func TestWriteSGSnapshot(t *testing.T) {
 		ObservedPinSHA256: pin,
 		LoggedOut:         true,
 	}
-	var out bytes.Buffer
-	if err := writeSGSnapshot(json.NewEncoder(&out), "192.0.2.18", pin, res); err != nil {
+	out, err := SGSnapshot("192.0.2.18", pin, res)
+	if err != nil {
 		t.Fatal(err)
 	}
 	var got map[string]any
-	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatal(err)
 	}
 	if got["protocol"] != "sg-xml" || got["schema_version"] != float64(1) || got["target"] != "192.0.2.18" ||
@@ -70,8 +69,8 @@ func TestWriteSGSnapshot(t *testing.T) {
 		ports[1].(map[string]any)["status"] != "down" || ports[2].(map[string]any)["status"] != "unknown" {
 		t.Fatalf("ports = %#v", ports)
 	}
-	if out.Len() >= 65536 || !regexp.MustCompile(`\n$`).Match(out.Bytes()) {
-		t.Fatalf("unexpected snapshot framing (%d bytes): %q", out.Len(), out.String())
+	if len(out) >= 65536 || !regexp.MustCompile(`\n$`).Match(out) {
+		t.Fatalf("unexpected snapshot framing (%d bytes): %q", len(out), out)
 	}
 
 	for name, mutate := range map[string]func(*sg300.SGSnapshotResult){
@@ -95,8 +94,7 @@ func TestWriteSGSnapshot(t *testing.T) {
 			changed.Ports = append([]sg300.SGSnapshotPort(nil), res.Ports...)
 			mutate(&changed)
 		}
-		var discarded bytes.Buffer
-		err := writeSGSnapshot(json.NewEncoder(&discarded), "192.0.2.18", pin, changed)
+		_, err := SGSnapshot("192.0.2.18", pin, changed)
 		if name == "unknown_ok" {
 			if err != nil {
 				t.Fatalf("%s: unexpected error %v", name, err)

@@ -129,7 +129,7 @@ func HandlerWithAdmin(lister store.Lister, networks NetworkSource, probes ProbeS
 	mux.HandleFunc("/nodes", h.serveNodes)
 	mux.HandleFunc("/networks", h.serveNetworks)
 	mux.HandleFunc("/probes", h.serveProbes)
-	MountFleet(mux, nil)
+	MountFleet(mux, nil, nil)
 	mux.HandleFunc("/static/beacon.css", serveCSS)
 	mux.HandleFunc("/healthz", serveHealthz)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

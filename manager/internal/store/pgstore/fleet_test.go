@@ -85,7 +85,7 @@ func TestFleetReceiptsAndOwnership(t *testing.T) {
 	}
 	older := v
 	older.ObservedAt = v.ObservedAt.Add(-time.Second)
-	if _, err := db.Record(ctx, d, "r2", digest, older); !errors.Is(err, fleet.ErrConflict) {
+	if _, err := db.Record(ctx, d, "r2", digest, older); !errors.Is(err, fleet.ErrSuperseded) {
 		t.Fatal("accepted older sample", err)
 	}
 
@@ -143,7 +143,7 @@ func TestFleetReceiptsAndOwnership(t *testing.T) {
 	if r, err := db.Record(ctx, d, "r1", digest, v); err != nil || !r.Duplicate || r.EventID != id {
 		t.Fatal("missing v1 receipt", r, err)
 	}
-	if _, err := db.Record(ctx, d, "r3", digest, v); !errors.Is(err, fleet.ErrConflict) {
+	if _, err := db.Record(ctx, d, "r3", digest, v); !errors.Is(err, fleet.ErrSuperseded) {
 		t.Fatal("accepted stale v1 poll after v2", err)
 	}
 	if rows, err := db.Samples(ctx, site, target); err != nil || !reflect.DeepEqual(rows[target].Ports, next.Ports) ||

@@ -16,6 +16,8 @@ device captures, credentials, customer data, tokens or live addresses.
 - Enforce TLS, provide dedicated database credentials and keep JWT
   authentication required for the management API. Restrict the collector
   route to signed POST requests at `/beacon/v1/observations`.
+- Publish the [agent route](docs/live-refresh.md) on its own hostname and
+  nothing else with it. Every request is signed with an enrolled key.
 - Generate independent keys for each site and purpose. Mount secrets from
   protected storage. Collectors have authority to report for their site.
   If a key is lost, pause the affected collector and rotate that key.

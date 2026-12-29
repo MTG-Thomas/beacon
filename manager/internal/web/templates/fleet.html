@@ -29,6 +29,13 @@
 {{if .IsError}}<a href="{{.BackURL}}">Return to fleet</a> · {{end}}<a href="/nodes{{if .Org}}?org={{.Org}}{{end}}">View nodes</a>
 {{else if .Device}}
 <a class="fleet-back" href="{{.BackURL}}">← Back to fleet</a>
+{{with .RefreshURL}}
+<form class="refresh" method="post" action="{{.}}">
+<button type="submit"{{if not $.AgentOnline}} disabled{{end}}>Refresh now</button>
+<small>{{if $.AgentOnline}}Reads the switch again. This usually takes a few seconds.{{else}}Unavailable: the agent at this site isn't connected.{{end}}</small>
+</form>
+{{end}}
+{{with .RefreshNote}}<p class="fleet-note" role="alert">{{.}}</p>{{end}}
 {{template "fleet-device" .Device}}
 {{else}}
 {{template "fleet-list" .}}
