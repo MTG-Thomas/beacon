@@ -58,6 +58,7 @@ const (
 // the historical one.
 type muxDeps struct {
 	fleet  *fleet.Service
+	agents *live.Hub // nil without enrolled agents
 	store  store.Lister
 	topo   *topology.Store
 	keys   map[string][]byte
@@ -162,9 +163,9 @@ func buildMux(d muxDeps) *http.ServeMux {
 		mux.Handle(fleet.Path, d.fleet)
 		// A nil *Hub in the interface would look like a live source.
 		var agents web.LiveSource
-		if hub := live.New(d.fleet, d.fleet.Agents()); hub != nil {
-			mux.Handle(agentwire.Path, hub)
-			agents = hub
+		if d.agents != nil {
+			mux.Handle(agentwire.Path, d.agents)
+			agents = d.agents
 		}
 		web.MountFleet(mux, d.fleet, agents)
 	} else {

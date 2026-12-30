@@ -25,6 +25,9 @@ const (
 	// only an hourly one, because anyone who opens it can refresh it.
 	freshness      = 15 * time.Minute
 	agentFreshness = 75 * time.Minute
+	// agentOverdue follows a normal hourly reading, which can take a few minutes
+	// to arrive, and leaves time for more than one attempt before it is stale.
+	agentOverdue = 67 * time.Minute
 )
 
 var (
@@ -138,6 +141,22 @@ func (s *Service) Fleet(ctx context.Context, org string, detail Key) ([]Device, 
 		result = append(result, d)
 	}
 	return result, nil
+}
+
+// Overdue lists the switches with an agent whose scheduled reading is late.
+func (s *Service) Overdue(ctx context.Context) ([]Key, error) {
+	samples, err := s.db.Samples(ctx, "", Key{})
+	if err != nil {
+		return nil, err
+	}
+	var late []Key
+	for _, d := range s.ordered {
+		key := Key{d.Site, d.TargetID}
+		if s.served[key] && s.now().Sub(samples[key].ObservedAt) > agentOverdue {
+			late = append(late, key)
+		}
+	}
+	return late, nil
 }
 
 type envelope struct {

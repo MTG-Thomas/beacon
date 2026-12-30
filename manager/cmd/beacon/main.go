@@ -19,6 +19,7 @@ import (
 	"github.com/MTG-Thomas/beacon/manager/internal/fixtures"
 	"github.com/MTG-Thomas/beacon/manager/internal/fleet"
 	"github.com/MTG-Thomas/beacon/manager/internal/inventory"
+	"github.com/MTG-Thomas/beacon/manager/internal/live"
 	"github.com/MTG-Thomas/beacon/manager/internal/metrics"
 	"github.com/MTG-Thomas/beacon/manager/internal/northbound"
 	"github.com/MTG-Thomas/beacon/manager/internal/session"
@@ -391,10 +392,20 @@ func run(args []string, out, errOut io.Writer) error {
 	}
 	probesAdmin := &probeAdminAdapter{active: activeProbesFn, store: enrollStore}
 
+	var agents *live.Hub
+	if fleetSvc != nil {
+		agents = live.New(fleetSvc, fleetSvc.Agents())
+	}
+	if agents != nil {
+		keeping, stop := context.WithCancel(context.Background())
+		defer stop()
+		go agents.Keep(keeping, fleetSvc, out)
+	}
+
 	mux := buildMux(muxDeps{
 		store: st, topo: topoStore, keys: keys, log: nbLog,
 		caPEM: caPEM, issuer: issuer, pnp: pnp,
-		networks: networksAdmin, probes: probesAdmin, fleet: fleetSvc,
+		networks: networksAdmin, probes: probesAdmin, fleet: fleetSvc, agents: agents,
 		backend: backend, callhomeConns: callhomeConns,
 		metricsReg: metricsReg, relaySessions: relaySessions,
 	})

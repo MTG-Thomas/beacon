@@ -116,3 +116,29 @@ func TestOnlyASwitchWithAnAgentStaysFreshForAnHour(t *testing.T) {
 		}
 	}
 }
+
+func TestOverdueNamesOnlyLateSwitchesWithAnAgent(t *testing.T) {
+	f := new(fake)
+	s, err := Open(t.Context(), f, strings.NewReader(withAgents(`{"id":"lab-agent","public_key":"`+agentKey+`","targets":[{"site":"lab","target_id":"one"}]}`)), keys, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+	one, two := Key{"lab", "one"}, Key{"lab", "two"} // two has no agent
+	for age, want := range map[time.Duration]int{66 * time.Minute: 0, 68 * time.Minute: 1} {
+		f.data = map[Key]Sample{one: {ObservedAt: now.Add(-age)}, two: {ObservedAt: now.Add(-age)}}
+		if late, err := s.Overdue(t.Context()); err != nil || len(late) != want || want == 1 && late[0] != one {
+			t.Errorf("%v: %v %v", age, late, err)
+		}
+	}
+	// A switch that was never read is late too.
+	f.data = nil
+	if late, err := s.Overdue(t.Context()); err != nil || len(late) != 1 || late[0] != one {
+		t.Error(late, err)
+	}
+	f.err = errors.New("database away")
+	if late, err := s.Overdue(t.Context()); err == nil || late != nil {
+		t.Error(late, err)
+	}
+}
