@@ -284,6 +284,8 @@ func TestUnassignedSwitchIsNeverContacted(t *testing.T) {
 	if _, refused := l.agent.read(t.Context(), targetKey{"lab", "edge-2"}); refused != agentwire.RefusedUnassigned || l.reads.Load() != 0 {
 		t.Fatal(refused)
 	}
+	// Nobody supplies a login for this one.
+	l.agent.vault.cfg.LoginsKey = "wrong"
 	if _, refused := l.agent.read(t.Context(), targetKey{"lab", "edge-1"}); refused != agentwire.RefusedNoLogin || l.reads.Load() != 0 {
 		t.Fatal("read without a login", refused)
 	}
