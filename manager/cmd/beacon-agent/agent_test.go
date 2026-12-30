@@ -316,6 +316,42 @@ func TestOneUnreadableLoginDoesNotBlockTheOthers(t *testing.T) {
 	}
 }
 
+func TestRefreshAsksForAMissingOrChangedLogin(t *testing.T) {
+	l := newLab(t)
+	k := targetKey{"lab", "edge-1"}
+	bad := "old"
+	l.result = func(login agentwire.Login) ([]byte, error) {
+		if login.Password == bad {
+			return nil, c1200.ErrLogin
+		}
+		return []byte(`{}`), nil
+	}
+	// The login arrived after the last hourly request.
+	if _, refused := l.agent.read(t.Context(), k); refused != "" || l.asked.Load() != 1 {
+		t.Fatal(refused, l.asked.Load())
+	}
+	// The switch now turns that login down. Clicking again asks only once.
+	bad = password
+	if _, refused := l.agent.read(t.Context(), k); refused != agentwire.RefusedLogin {
+		t.Fatal(refused)
+	}
+	for range 3 {
+		if _, refused := l.agent.read(t.Context(), k); refused != agentwire.RefusedNoLogin || l.asked.Load() != 1 {
+			t.Fatal(refused, l.asked.Load())
+		}
+	}
+	next := *l.login.Load()
+	next.Password = "rotated"
+	l.login.Store(&next)
+	l.agent.vault.now = func() time.Time { return time.Now().Add(askGap) }
+	if _, refused := l.agent.read(t.Context(), k); refused != "" || l.asked.Load() != 2 {
+		t.Fatal(refused, l.asked.Load())
+	}
+	if n := l.reads.Load(); n != 3 {
+		t.Fatal("repeated a refused login", n)
+	}
+}
+
 func TestMissingLoginIsReported(t *testing.T) {
 	l := newLab(t)
 	l.agent.vault.cfg.Targets = []target{{Site: "lab", TargetID: "edge-1"}, {Site: "lab", TargetID: "edge-2"}}

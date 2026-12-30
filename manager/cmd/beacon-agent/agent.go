@@ -18,6 +18,8 @@ import (
 const (
 	renewEvery   = time.Hour
 	renewRetry   = 2 * time.Minute
+	askGap       = time.Minute
+	askWithin    = 10 * time.Second
 	firstBackoff = time.Second
 	maxBackoff   = time.Minute
 	resultWithin = 15 * time.Second
@@ -239,6 +241,9 @@ func (a *agent) read(ctx context.Context, k targetKey) (json.RawMessage, string)
 	}()
 
 	login, ok := a.vault.get(k)
+	if !ok {
+		login, ok = a.vault.ask(ctx, k)
+	}
 	if !ok {
 		return nil, agentwire.RefusedNoLogin
 	}
