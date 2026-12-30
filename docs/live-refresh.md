@@ -122,9 +122,11 @@ repeated time, so keep the clocks at both ends synchronized.
 ## Provide switch logins
 
 The agent requests its logins at start and then every hour, or sooner while one
-is missing, and keeps them in memory only. The endpoint belongs to your scheduler or secret store. The agent
-posts `agent`, `stamp` (Unix milliseconds) and `signature` as JSON strings, with
-its key in the `X-Bifrost-Key` header. The signature covers
+is missing. A refresh that has no usable login also requests them, at most once a
+minute. The agent keeps them in memory only. The endpoint belongs to your
+scheduler or secret store. The agent posts `agent`, `stamp` (Unix milliseconds)
+and `signature` as JSON strings, with its key in the `X-Bifrost-Key` header. The
+signature covers
 `beacon.agent.logins/v1`, the agent ID and the stamp, joined as above. Verify it
 with the enrolled signing key and reject an old stamp.
 

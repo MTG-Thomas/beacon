@@ -23,6 +23,9 @@ type vault struct {
 	client *http.Client
 	now    func() time.Time
 
+	asking sync.Mutex // held while a refresh requests the logins
+	asked  time.Time
+
 	mu      sync.Mutex
 	logins  map[targetKey]agentwire.Login
 	refused map[targetKey]refusal
@@ -60,6 +63,22 @@ func (v *vault) get(k targetKey) (agentwire.Login, bool) {
 		return agentwire.Login{}, false
 	}
 	return login, true
+}
+
+// ask requests the logins again for a refresh that has none to use, because one
+// may have arrived or changed since the hourly request. Someone is waiting, so it
+// is brief, and it runs at most once a minute however often they press the button.
+// Another switch's refresh waits for a request under way and shares its answer.
+func (v *vault) ask(ctx context.Context, k targetKey) (agentwire.Login, bool) {
+	v.asking.Lock()
+	defer v.asking.Unlock()
+	if v.now().Sub(v.asked) >= askGap {
+		v.asked = v.now()
+		ctx, cancel := context.WithTimeout(ctx, askWithin)
+		defer cancel()
+		_ = v.renew(ctx) // the hourly request reports a lasting failure
+	}
+	return v.get(k)
 }
 
 func (v *vault) refuse(k targetKey, login agentwire.Login) {

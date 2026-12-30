@@ -56,7 +56,8 @@ type lab struct {
 	asked  atomic.Int32
 	reads  atomic.Int32
 	result func(agentwire.Login) ([]byte, error)
-	extra  string // further logins in the reply
+	extra  string        // further logins in the reply
+	hold   chan struct{} // blocks the logins endpoint until closed
 }
 
 type logs struct {
@@ -81,6 +82,9 @@ func newLab(t *testing.T) *lab {
 	t.Cleanup(manager.Close)
 	logins := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		l.asked.Add(1)
+		if l.hold != nil {
+			<-l.hold
+		}
 		var req map[string]string
 		raw, _ := io.ReadAll(r.Body)
 		sig, _ := base64.StdEncoding.DecodeString("")
@@ -284,6 +288,8 @@ func TestUnassignedSwitchIsNeverContacted(t *testing.T) {
 	if _, refused := l.agent.read(t.Context(), targetKey{"lab", "edge-2"}); refused != agentwire.RefusedUnassigned || l.reads.Load() != 0 {
 		t.Fatal(refused)
 	}
+	// Nobody supplies a login for this one.
+	l.agent.vault.cfg.LoginsKey = "wrong"
 	if _, refused := l.agent.read(t.Context(), targetKey{"lab", "edge-1"}); refused != agentwire.RefusedNoLogin || l.reads.Load() != 0 {
 		t.Fatal("read without a login", refused)
 	}
@@ -313,6 +319,77 @@ func TestOneUnreadableLoginDoesNotBlockTheOthers(t *testing.T) {
 	}
 	if _, ok := l.agent.vault.get(targetKey{"lab", "edge-2"}); ok {
 		t.Fatal("used an unreadable login")
+	}
+}
+
+func TestRefreshAsksForAMissingOrChangedLogin(t *testing.T) {
+	l := newLab(t)
+	k := targetKey{"lab", "edge-1"}
+	bad := "old"
+	l.result = func(login agentwire.Login) ([]byte, error) {
+		if login.Password == bad {
+			return nil, c1200.ErrLogin
+		}
+		return []byte(`{}`), nil
+	}
+	// The login arrived after the last hourly request.
+	if _, refused := l.agent.read(t.Context(), k); refused != "" || l.asked.Load() != 1 {
+		t.Fatal(refused, l.asked.Load())
+	}
+	// The switch now turns that login down. Clicking again asks only once.
+	bad = password
+	if _, refused := l.agent.read(t.Context(), k); refused != agentwire.RefusedLogin {
+		t.Fatal(refused)
+	}
+	for range 3 {
+		if _, refused := l.agent.read(t.Context(), k); refused != agentwire.RefusedNoLogin || l.asked.Load() != 1 {
+			t.Fatal(refused, l.asked.Load())
+		}
+	}
+	next := *l.login.Load()
+	next.Password = "rotated"
+	l.login.Store(&next)
+	l.agent.vault.now = func() time.Time { return time.Now().Add(askGap) }
+	if _, refused := l.agent.read(t.Context(), k); refused != "" || l.asked.Load() != 2 {
+		t.Fatal(refused, l.asked.Load())
+	}
+	if n := l.reads.Load(); n != 3 {
+		t.Fatal("repeated a refused login", n)
+	}
+}
+
+func TestSwitchesShareOneLoginRequest(t *testing.T) {
+	l := newLab(t)
+	k := targetKey{"lab", "edge-1"}
+	l.hold = make(chan struct{})
+	got := make(chan bool, 2)
+	ask := func() { _, ok := l.agent.vault.ask(t.Context(), k); got <- ok }
+	go ask()
+	l.until("the first request", func() bool { return l.asked.Load() == 1 })
+	go ask()
+	select {
+	case <-got:
+		t.Fatal("answered before the request under way")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(l.hold)
+	if !<-got || !<-got || l.asked.Load() != 1 {
+		t.Fatal("did not share one answer", l.asked.Load())
+	}
+}
+
+func TestAHangingLoginEndpointDoesNotHoldARefresh(t *testing.T) {
+	l := newLab(t)
+	l.hold = make(chan struct{})
+	defer close(l.hold)
+	defer func(d time.Duration) { askWithin = d }(askWithin)
+	askWithin = 50 * time.Millisecond
+	began := time.Now()
+	if _, refused := l.agent.read(t.Context(), targetKey{"lab", "edge-1"}); refused != agentwire.RefusedNoLogin {
+		t.Fatal(refused)
+	}
+	if took := time.Since(began); took > 2*time.Second {
+		t.Fatal("held the refresh for", took)
 	}
 }
 

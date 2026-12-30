@@ -16,8 +16,11 @@ import (
 )
 
 const (
-	renewEvery   = time.Hour
-	renewRetry   = 2 * time.Minute
+	renewEvery = time.Hour
+	renewRetry = 2 * time.Minute
+	askGap     = time.Minute
+	// The manager gives up after 30 seconds, so the whole answer fits within that.
+	readWithin   = 27 * time.Second
 	firstBackoff = time.Second
 	maxBackoff   = time.Minute
 	resultWithin = 15 * time.Second
@@ -26,6 +29,9 @@ const (
 	// More than this and the manager refuses the agent's readings.
 	clockWithin = 20 * time.Second
 )
+
+// askWithin bounds the wait for logins during a refresh. Tests shorten it.
+var askWithin = 10 * time.Second
 
 type agent struct {
 	cfg     config
@@ -238,11 +244,16 @@ func (a *agent) read(ctx context.Context, k targetKey) (json.RawMessage, string)
 		a.mu.Unlock()
 	}()
 
+	ctx, cancel := context.WithTimeout(ctx, readWithin)
+	defer cancel()
 	login, ok := a.vault.get(k)
+	if !ok {
+		login, ok = a.vault.ask(ctx, k)
+	}
 	if !ok {
 		return nil, agentwire.RefusedNoLogin
 	}
-	ctx, cancel := context.WithTimeout(ctx, switchTimeout+5*time.Second)
+	ctx, cancel = context.WithTimeout(ctx, switchTimeout+5*time.Second)
 	defer cancel()
 	body, err := a.readers[t.Protocol](ctx, t, login)
 	switch {
