@@ -4,7 +4,9 @@
 A **Refresh now** button on the switch page asks it to read that switch. The new
 reading passes the same checks as a scheduled one and usually appears within a
 few seconds. The [scheduled collector](collect.md) stays responsible for regular
-readings. The agent adds nothing to them and replaces nothing.
+readings. The agent adds nothing to them and replaces nothing. One scheduled
+reading an hour is enough for a switch with an agent. The console calls it stale
+after 75 minutes instead of 15.
 
 The agent accepts one instruction: read a switch that its own configuration
 lists. The manager sends only a site and target name, never an address, command

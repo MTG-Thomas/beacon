@@ -57,7 +57,8 @@ contains one receipt line per observation, for example
 ```
 
 Check the latest observation time and interface evidence in `/fleet`.
-Observations older than 15 minutes are stale.
+Observations older than 15 minutes are stale. For a switch with a
+[live-refresh agent](live-refresh.md) the limit is 75 minutes.
 
 ## Schedule and recovery
 

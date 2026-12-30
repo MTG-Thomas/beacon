@@ -86,3 +86,33 @@ func TestLateScheduledReadingIsAcknowledged(t *testing.T) {
 		t.Fatal(receipt, refused)
 	}
 }
+
+func TestOnlyASwitchWithAnAgentStaysFreshForAnHour(t *testing.T) {
+	enrolled := withAgents(`{"id":"lab-agent","public_key":"` + agentKey + `","targets":[{"site":"lab","target_id":"one"}]}`)
+	for name, tc := range map[string]struct {
+		config string
+		age    time.Duration
+		status string
+	}{
+		"no agent, recent":  {config, 15 * time.Minute, "fresh"},
+		"no agent, overdue": {config, 16 * time.Minute, "stale"},
+		"agent, hourly":     {enrolled, 75 * time.Minute, "fresh"},
+		"agent, overdue":    {enrolled, 76 * time.Minute, "stale"},
+	} {
+		f := new(fake)
+		s, err := Open(t.Context(), f, strings.NewReader(tc.config), keys, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC) // when poll was observed
+		s.now = func() time.Time { return at }
+		if err := s.AcceptLive(t.Context(), Key{"lab", "one"}, "live-1", at, []byte(poll)); err != nil {
+			t.Fatal(err)
+		}
+		s.now = func() time.Time { return at.Add(tc.age) }
+		rows, err := s.Fleet(t.Context(), "demo", Key{"lab", "one"})
+		if err != nil || len(rows) != 1 || rows[0].Status != tc.status {
+			t.Errorf("%s: %v %v", name, rows, err)
+		}
+	}
+}
