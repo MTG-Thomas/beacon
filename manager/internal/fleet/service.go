@@ -19,9 +19,12 @@ import (
 )
 
 const (
-	Path      = "/beacon/v1/observations"
-	maxBody   = 65536
-	freshness = 15 * time.Minute
+	Path    = "/beacon/v1/observations"
+	maxBody = 65536
+	// freshness suits a reading every 10 minutes. A switch with an agent needs
+	// only an hourly one, because anyone who opens it can refresh it.
+	freshness      = 15 * time.Minute
+	agentFreshness = 75 * time.Minute
 )
 
 var (
@@ -65,6 +68,7 @@ type Service struct {
 	devices map[Key]Device
 	ordered []Device
 	agents  []Agent
+	served  map[Key]bool // switches an agent can read on demand
 	now     func() time.Time
 }
 
@@ -108,7 +112,11 @@ func (s *Service) Fleet(ctx context.Context, org string, detail Key) ([]Device, 
 			d.Name, d.Firmware, d.Ports = v.Name, v.Firmware, v.Ports
 			d.Verified = d.Protocol == "c1200-xml" || d.Protocol == "cbs-xml" || d.Protocol == "sg-xml"
 			d.Status = "fresh"
-			if now.Sub(v.ObservedAt) > freshness {
+			limit := freshness
+			if s.served[key] {
+				limit = agentFreshness
+			}
+			if now.Sub(v.ObservedAt) > limit {
 				d.Status = "stale"
 			}
 		}

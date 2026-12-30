@@ -212,7 +212,7 @@ func Open(ctx context.Context, db Store, r io.Reader, rawKeys string, jwtKeys ma
 			svc.ordered = append(svc.ordered, dev)
 		}
 	}
-	if svc.agents, err = openAgents(m.Agents, svc.devices); err != nil {
+	if svc.agents, svc.served, err = openAgents(m.Agents, svc.devices); err != nil {
 		return nil, err
 	}
 	used := map[string]bool{}
@@ -241,14 +241,14 @@ func Open(ctx context.Context, db Store, r io.Reader, rawKeys string, jwtKeys ma
 
 // openAgents binds each agent's public key to switches the manifest declares.
 // A switch has at most one agent, and a key identifies exactly one agent.
-func openAgents(records []agentRecord, devices map[Key]Device) ([]Agent, error) {
+func openAgents(records []agentRecord, devices map[Key]Device) ([]Agent, map[Key]bool, error) {
 	var agents []Agent
 	ids, keys, served := map[string]bool{}, map[string]bool{}, map[Key]bool{}
 	for i, r := range records {
 		key, err := base64.StdEncoding.Strict().DecodeString(r.PublicKey)
 		if err != nil || len(key) != ed25519.PublicKeySize || !idPattern.MatchString(r.ID) ||
 			ids[r.ID] || keys[string(key)] || len(r.Targets) == 0 {
-			return nil, fmt.Errorf("fleet: invalid or duplicate agent at index %d", i)
+			return nil, nil, fmt.Errorf("fleet: invalid or duplicate agent at index %d", i)
 		}
 		ids[r.ID], keys[string(key)] = true, true
 		a := Agent{ID: r.ID, PublicKey: key}
@@ -257,12 +257,12 @@ func openAgents(records []agentRecord, devices map[Key]Device) ([]Agent, error) 
 			d, ok := devices[k]
 			// An agent reads only these protocols. See cmd/beacon-agent.
 			if !ok || served[k] || d.Protocol != "c1200-xml" && d.Protocol != "sg-xml" {
-				return nil, fmt.Errorf("fleet: invalid or duplicate switch for agent at index %d", i)
+				return nil, nil, fmt.Errorf("fleet: invalid or duplicate switch for agent at index %d", i)
 			}
 			served[k] = true
 			a.Targets = append(a.Targets, k)
 		}
 		agents = append(agents, a)
 	}
-	return agents, nil
+	return agents, served, nil
 }
