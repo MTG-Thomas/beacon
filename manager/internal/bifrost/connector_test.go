@@ -215,6 +215,24 @@ func (pages pageHistory) ListNodes(_ context.Context, page, _ int) (northbound.P
 	return pages[page], nil
 }
 
+func TestReconcileInsertBetweenCountAndRows(t *testing.T) {
+	// A store can count c, then read the first row after a sorts ahead
+	// of c. This one page is indistinguishable from a stable inventory of a.
+	before := []inventory.Node{fullNode("c")}
+	after := []inventory.Node{fullNode("a"), before[0]}
+	pages := pageHistory{pageOf(0, 1, len(before), after[:1]...)}
+	conn := NewConnector(pages, "inst", "bifrost", "org")
+	conn.PageSize, conn.MaxPages = 1, 1
+	known := []InventoryKey{{"inst", "org", "c"}}
+	got, err := conn.Reconcile(t.Context(), known)
+	if err != nil || !got.CanReconcileAbsence() || !slices.Equal(got.Absent, known) {
+		t.Fatalf("expected one missing key from a complete page, absent=%v err=%v", got.Absent, err)
+	}
+	if !got.AbsenceNeedsConfirmation() {
+		t.Fatal("c remained present between the count and the row query")
+	}
+}
+
 func TestReconcileSameTotalMembershipChange(t *testing.T) {
 	// With a page limit of two, no request spans b and d. A source can
 	// serve abc for the prefix and bcd for the suffix, even on rereads.
@@ -409,7 +427,7 @@ func TestPollEmptyInventoryComplete(t *testing.T) {
 		t.Fatalf("Absent = %+v, want node-001 from a complete empty poll", rec.Absent)
 	}
 	if rec.AbsenceNeedsConfirmation() {
-		t.Fatal("a single empty page has no cross-page uncertainty")
+		t.Fatal("an explicit zero total needs no further inventory pages")
 	}
 }
 

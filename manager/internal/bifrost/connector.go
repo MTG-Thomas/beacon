@@ -140,7 +140,8 @@ func (c *Connector) config() (resolvedConfig, error) {
 
 // PollResult is the outcome of one inventory poll. Complete means the
 // distinct observations cover the reported total. The API supplies no
-// snapshot ID, so membership can still change between pages.
+// snapshot ID, so membership can change between the count and the
+// rows or between pages.
 // On any failure mid-pagination the result reports Partial=true (and
 // Complete=false) alongside the observations collected from the pages
 // that did arrive, and Poll returns the error. A partial result must
@@ -293,13 +294,14 @@ func (r ReconcileResult) CanReconcileAbsence() bool {
 	return r.Complete && !r.Partial && r.CheckpointAdvance
 }
 
-// AbsenceNeedsConfirmation reports whether Absent contains candidates
-// from multiple pages. A node can move into an already-read page while
-// the total stays constant. Confirm these keys against a stable source
-// before deleting or marking them offline. A false result alone does
-// not establish completeness or freshness.
+// AbsenceNeedsConfirmation flags missing keys from a nonempty inventory.
+// A node can move into an already-read page or be displaced between the
+// count and the first row query. Confirm these keys against a stable
+// source before deleting or marking them offline. An explicit zero total
+// describes an empty inventory at count time. Always check
+// CanReconcileAbsence first. Neither check establishes freshness.
 func (r ReconcileResult) AbsenceNeedsConfirmation() bool {
-	return len(r.Absent) > 0 && r.PagesFetched > 1
+	return len(r.Absent) > 0 && r.Total > 0
 }
 
 // Reconcile polls the full inventory and compares it against known
