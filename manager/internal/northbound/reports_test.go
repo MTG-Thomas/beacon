@@ -214,8 +214,12 @@ second line`),
 }
 
 func TestInventoryJSONShape(t *testing.T) {
+	n := exportNode("lab-sim", "org-sim", "node-001", "beacon-sim-001")
+	n.LastSeen = time.Date(2026, 12, 10, 18, 15, 0, 123, time.FixedZone("east", 5*3600+45*60))
+	n.Version = 42
 	fake := newExportFakeLister([]inventory.Node{
-		exportNode("lab-sim", "org-sim", "node-001", "beacon-sim-001"),
+		n,
+		{Key: inventory.Key{Instance: "lab-sim", Org: "org-sim", NodeID: "node-002"}},
 		exportNode("lab-sim", "org-other", "node-009", "other-org-node"),
 	})
 	srv, token := exportTestServer(t, fake, nil)
@@ -229,25 +233,25 @@ func TestInventoryJSONShape(t *testing.T) {
 	if cd := hdr.Get("Content-Disposition"); cd != `attachment; filename="inventory.json"` {
 		t.Errorf("Content-Disposition = %q", cd)
 	}
+	// Check the wire keys independently of the encoder's struct tags.
 	var env struct {
-		Total int                  `json:"total"`
-		Data  []inventoryExportRow `json:"data"`
+		Total int               `json:"total"`
+		Data  []json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal([]byte(body), &env); err != nil {
 		t.Fatalf("decode JSON export: %v (body %q)", err, body)
 	}
-	if env.Total != 1 || len(env.Data) != 1 {
-		t.Fatalf("envelope = %+v, want total 1 with 1 row", env)
+	want := []string{
+		`{"instance":"lab-sim","org_id":"org-sim","node_id":"node-001","name":"beacon-sim-001","ip":"198.51.100.10","model":"CBS350-8P-SIM","type":"switch","reachability":"reachable","health":"ok","last_seen":"2026-12-10T12:30:00Z","schema_version":"v1","source":"synthetic-fixture"}`,
+		`{"instance":"lab-sim","org_id":"org-sim","node_id":"node-002","name":"","ip":"","model":"","type":"","reachability":"","health":"","last_seen":"","schema_version":"","source":""}`,
 	}
-	row := env.Data[0]
-	want := inventoryExportRow{
-		Instance: "lab-sim", OrgID: "org-sim", NodeID: "node-001",
-		Name: "beacon-sim-001", IP: "198.51.100.10", Model: "CBS350-8P-SIM",
-		Type: "switch", Reachability: "reachable", Health: "ok",
-		LastSeen: "2026-12-10T12:30:00Z", SchemaVersion: "v1", Source: "synthetic-fixture",
+	if env.Total != len(want) || len(env.Data) != len(want) {
+		t.Fatalf("total = %d with %d rows, want %d of each", env.Total, len(env.Data), len(want))
 	}
-	if row != want {
-		t.Fatalf("row = %+v, want %+v", row, want)
+	for i, row := range env.Data {
+		if string(row) != want[i] {
+			t.Errorf("row %d = %s, want %s", i, row, want[i])
+		}
 	}
 	if strings.Contains(body, "must-not-export") {
 		t.Error("JSON export leaked labels")
