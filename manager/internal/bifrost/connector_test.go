@@ -215,6 +215,45 @@ func (pages pageHistory) ListNodes(_ context.Context, page, _ int) (northbound.P
 	return pages[page], nil
 }
 
+func TestReconcileSameTotalMembershipChange(t *testing.T) {
+	// With a page limit of two, no request spans b and d. A source can
+	// serve abc for the prefix and bcd for the suffix, even on rereads.
+	// Every page matches stable abd, yet c is present in both inventories.
+	known := []InventoryKey{{"inst", "org", "c"}}
+	for _, size := range []int{1, 2} {
+		var pages pageHistory
+		const stable = "abd"
+		for start := 0; start < len(stable); start += size {
+			source := "abc"
+			if start >= 2 {
+				source = "bcd"
+			}
+			end := min(start+size, len(source))
+			if source[start:end] != stable[start:end] || len(source) != len(stable) || !strings.Contains(source, "c") {
+				t.Fatal("invalid counterexample")
+			}
+			p := pageOf(len(pages), size, len(source))
+			for _, id := range source[start:end] {
+				p.Data = append(p.Data, fullNode(string(id)))
+			}
+			pages = append(pages, p)
+		}
+		conn := NewConnector(pages, "inst", "bifrost", "org")
+		conn.PageSize, conn.MaxPages = size, len(pages)
+		got, err := conn.Reconcile(t.Context(), known)
+		if err != nil || !got.CanReconcileAbsence() || !slices.Equal(got.Absent, known) {
+			t.Fatalf("size %d: lost the complete poll's candidate, absent=%v err=%v", size, got.Absent, err)
+		}
+		if !got.AbsenceNeedsConfirmation() {
+			t.Errorf("size %d: c was present throughout the poll but missed between pages", size)
+		}
+		seen, err := conn.Reconcile(t.Context(), []InventoryKey{{"inst", "org", "a"}})
+		if err != nil || !seen.CanReconcileAbsence() || len(seen.Absent) != 0 || seen.AbsenceNeedsConfirmation() {
+			t.Errorf("size %d: no missing keys to confirm, absent=%v err=%v", size, seen.Absent, err)
+		}
+	}
+}
+
 func TestReconcileInventoryHistories(t *testing.T) {
 	// The source has a, b and c. Only d actually disappeared. Replay every
 	// ordering, including duplicates and a missing last row. Judge coverage
@@ -327,6 +366,8 @@ func TestReconcileMalformedInventory(t *testing.T) {
 		"two totals":    `{"page":0,"size":2,"total":3,"total":0,"data":[]}`,
 		"two arrays":    `{"page":0,"size":2,"total":0,"data":[{"node-id":"a"}],"data":[]}`,
 		"misnamed data": `{"page":0,"size":2,"total":0,"Data":[{"node-id":"a"}]}`,
+		"misnamed size": `{"page":0,"Size":0,"total":1,"data":[{"node-id":"b"}]}`,
+		"mixed totals":  `{"page":0,"size":2,"Total":3,"total":0,"data":[]}`,
 		"two node ids":  `{"page":0,"size":2,"total":1,"data":[{"node-id":"a","node-id":"b"}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -366,6 +407,9 @@ func TestPollEmptyInventoryComplete(t *testing.T) {
 	// Absence is reconciled only because the poll completed.
 	if len(rec.Absent) != 1 || rec.Absent[0].BeaconNodeID != "node-001" {
 		t.Fatalf("Absent = %+v, want node-001 from a complete empty poll", rec.Absent)
+	}
+	if rec.AbsenceNeedsConfirmation() {
+		t.Fatal("a single empty page has no cross-page uncertainty")
 	}
 }
 

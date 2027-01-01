@@ -345,6 +345,15 @@ func decodeNodesPage(body []byte, wantPage, wantSize int) (northbound.Page, erro
 	if total < 0 {
 		return p, &MappingError{Field: "total", Detail: "negative total"}
 	}
+	// The typed reader matches field names case-insensitively. Never
+	// apply defaults over an optional field it would have read.
+	for name := range obj {
+		for _, field := range []string{"size", "data"} {
+			if name != field && strings.EqualFold(name, field) {
+				return p, &MappingError{Field: field, Detail: "expected lowercase field name"}
+			}
+		}
+	}
 	size := int64(wantSize)
 	if sz, present, err := intField(obj, "size", false); err != nil {
 		return p, err
@@ -357,15 +366,6 @@ func decodeNodesPage(body []byte, wantPage, wantSize int) (northbound.Page, erro
 	p.Data = []inventory.Node{}
 
 	rawData, hasData := obj["data"]
-	if !hasData {
-		// The typed reader matches field names case-insensitively. Don't
-		// mistake an array it would read for an omitted, empty inventory.
-		for name := range obj {
-			if strings.EqualFold(name, "data") {
-				return p, &MappingError{Field: "data", Detail: "expected lowercase data field"}
-			}
-		}
-	}
 	if !hasData || rawData == nil {
 		// An empty inventory may omit data entirely; a non-empty
 		// total without data is a shape the rewrite never emits.

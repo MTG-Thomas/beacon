@@ -138,7 +138,9 @@ func (c *Connector) config() (resolvedConfig, error) {
 	return cfg, nil
 }
 
-// PollResult is the outcome of one complete-or-partial inventory poll.
+// PollResult is the outcome of one inventory poll. Complete means the
+// distinct observations cover the reported total. The API supplies no
+// snapshot ID, so membership can still change between pages.
 // On any failure mid-pagination the result reports Partial=true (and
 // Complete=false) alongside the observations collected from the pages
 // that did arrive, and Poll returns the error. A partial result must
@@ -268,11 +270,10 @@ func (c *Connector) Poll(ctx context.Context) (PollResult, error) {
 	}
 }
 
-// ReconcileResult is the outcome of reconciling a poll against the keys
-// known before the poll. Absent lists known keys missing from a
-// complete poll — the only absence evidence a caller may act on. On a
-// partial poll Absent is nil and CheckpointAdvance is false: nothing
-// may be deleted or marked offline from a partial poll.
+// ReconcileResult compares a poll with the keys known before it. Absent
+// lists known keys missing from the observations of a complete poll.
+// Check AbsenceNeedsConfirmation before acting on these candidates.
+// A partial poll leaves Absent nil and CheckpointAdvance false.
 type ReconcileResult struct {
 	Observations      []Observation
 	Present           []InventoryKey
@@ -286,10 +287,19 @@ type ReconcileResult struct {
 	ObservedAt        time.Time
 }
 
-// CanReconcileAbsence reports whether Absent is safe to act on: only a
-// complete, non-partial poll reconciles absence.
+// CanReconcileAbsence reports whether the poll completed and Absent was
+// computed. It does not establish that all pages came from one snapshot.
 func (r ReconcileResult) CanReconcileAbsence() bool {
 	return r.Complete && !r.Partial && r.CheckpointAdvance
+}
+
+// AbsenceNeedsConfirmation reports whether Absent contains candidates
+// from multiple pages. A node can move into an already-read page while
+// the total stays constant. Confirm these keys against a stable source
+// before deleting or marking them offline. A false result alone does
+// not establish completeness or freshness.
+func (r ReconcileResult) AbsenceNeedsConfirmation() bool {
+	return len(r.Absent) > 0 && r.PagesFetched > 1
 }
 
 // Reconcile polls the full inventory and compares it against known
