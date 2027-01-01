@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/MTG-Thomas/beacon/manager/internal/inventory"
+	"github.com/MTG-Thomas/beacon/manager/internal/inventoryreport"
 	"github.com/MTG-Thomas/beacon/manager/internal/store"
 )
 
@@ -80,52 +81,12 @@ type Payload struct {
 	Nodes         []Row  `json:"nodes"`
 }
 
-// Row is one normalized inventory row. The JSON field names and
-// order are identical to the CSV export columns
-// (instance, org_id, node_id, name, ip, model, type, reachability,
-// health, last_seen, schema_version, source): the webhook rows and
-// the download exports are the same contract and must not drift.
-// Every field is always present (no omitempty); last_seen is RFC
-// 3339 UTC or empty when the node has never been seen. Labels are
-// deliberately omitted — free-form metadata, not a stable report
-// contract, and omitting them keeps secrets-adjacent free text out of
-// bulk snapshots.
-type Row struct {
-	Instance      string `json:"instance"`
-	OrgID         string `json:"org_id"`
-	NodeID        string `json:"node_id"`
-	Name          string `json:"name"`
-	IP            string `json:"ip"`
-	Model         string `json:"model"`
-	Type          string `json:"type"`
-	Reachability  string `json:"reachability"`
-	Health        string `json:"health"`
-	LastSeen      string `json:"last_seen"`
-	SchemaVersion string `json:"schema_version"`
-	Source        string `json:"source"`
-}
+// Row is the same inventory row served by the CSV and JSON downloads.
+type Row = inventoryreport.Row
 
-// RowFromNode normalizes one inventory node into the report row
-// shape shared with the CSV/JSON exports.
+// RowFromNode returns the report fields of n.
 func RowFromNode(n inventory.Node) Row {
-	lastSeen := ""
-	if !n.LastSeen.IsZero() {
-		lastSeen = n.LastSeen.UTC().Format(time.RFC3339)
-	}
-	return Row{
-		Instance:      n.Key.Instance,
-		OrgID:         n.Key.Org,
-		NodeID:        n.Key.NodeID,
-		Name:          n.Name,
-		IP:            n.IP,
-		Model:         n.Model,
-		Type:          n.Type,
-		Reachability:  n.Reachability,
-		Health:        n.Health,
-		LastSeen:      lastSeen,
-		SchemaVersion: n.SchemaVersion,
-		Source:        n.Source,
-	}
+	return inventoryreport.FromNode(n)
 }
 
 // BuildPayload snapshots the org-scoped inventory (empty org = all
