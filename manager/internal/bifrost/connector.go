@@ -155,8 +155,8 @@ type PollResult struct {
 	// on an earlier page); the first occurrence wins.
 	DuplicatesSkipped int
 	// Total is the most recently reported inventory total (0 before
-	// any page arrives). It is advisory only: pagination is bounded by
-	// empty/short pages, not by trusting Total.
+	// any page arrives). A complete poll needs one consistent total
+	// matching the number of distinct observations.
 	Total int
 	// ObservedAt is the poll time stamped on every observation.
 	ObservedAt time.Time
@@ -177,11 +177,11 @@ func (r PollResult) CheckpointAdvance() bool {
 func (c *Connector) Poll(ctx context.Context) (PollResult, error) {
 	result := PollResult{
 		Observations: []Observation{},
+		Partial:      true,
 		ObservedAt:   c.now(),
 	}
 	cfg, err := c.config()
 	if err != nil {
-		result.Partial = true
 		return result, err
 	}
 	observedAt := result.ObservedAt
@@ -193,28 +193,27 @@ func (c *Connector) Poll(ctx context.Context) (PollResult, error) {
 	seenIDs := make(map[string]struct{})
 	for pageIdx := 0; ; pageIdx++ {
 		if pageIdx >= cfg.maxPages {
-			result.Partial = true
 			return result, fmt.Errorf("bifrost: page bound of %d exceeded", cfg.maxPages)
 		}
 		if err := pollCtx.Err(); err != nil {
-			result.Partial = true
 			return result, err
 		}
 		page, err := cfg.reader.ListNodes(pollCtx, pageIdx, cfg.pageSize)
 		if err != nil {
-			result.Partial = true
 			return result, fmt.Errorf("bifrost: list nodes page %d: %w", pageIdx, err)
 		}
 		if page.Page != pageIdx {
-			result.Partial = true
 			return result, fmt.Errorf("bifrost: page mismatch: requested %d, got %d", pageIdx, page.Page)
 		}
 		if page.Total < 0 {
-			result.Partial = true
 			return result, fmt.Errorf("bifrost: page %d reported negative total %d", pageIdx, page.Total)
 		}
+		previousTotal := result.Total
 		result.PagesFetched++
 		result.Total = page.Total
+		if len(page.Data) > page.Size || len(page.Data) > cfg.pageSize {
+			return result, fmt.Errorf("bifrost: page %d exceeds the reported or requested page size", pageIdx)
+		}
 
 		// Count every dropped duplicate record, within-page and
 		// across pages (first occurrence wins), because the API
@@ -226,7 +225,7 @@ func (c *Connector) Poll(ctx context.Context) (PollResult, error) {
 		for _, n := range page.Data {
 			nodeID := strings.TrimSpace(n.Key.NodeID)
 			if nodeID == "" {
-				continue
+				return result, fmt.Errorf("bifrost: page %d contains an empty node id", pageIdx)
 			}
 			if _, dup := seenIDs[nodeID]; dup {
 				result.DuplicatesSkipped++
@@ -235,31 +234,38 @@ func (c *Connector) Poll(ctx context.Context) (PollResult, error) {
 			seenIDs[nodeID] = struct{}{}
 		}
 		for _, obs := range NormalizeAt(cfg.instanceID, cfg.bifrostOrgID, cfg.beaconOrgID, observedAt, page) {
+			if err := obs.Validate(); err != nil {
+				return result, fmt.Errorf("bifrost: invalid observation on page %d: %w", pageIdx, err)
+			}
 			canonical := obs.Key().Canonical()
 			if _, dup := seen[canonical]; dup {
 				continue
 			}
 			if len(result.Observations) >= cfg.maxNodes {
-				result.Partial = true
 				return result, fmt.Errorf("bifrost: node bound of %d exceeded", cfg.maxNodes)
 			}
 			seen[canonical] = struct{}{}
 			result.Observations = append(result.Observations, obs)
 		}
 
-		// Termination: an empty or short page is the last page, and
-		// reaching the reported total with deduplicated observations
-		// also ends the poll without trusting a raw count that
-		// duplicates could inflate.
-		if len(page.Data) == 0 || len(page.Data) < cfg.pageSize {
-			break
+		// A short page ends pagination but cannot prove absence. Keep the
+		// observations for diagnostics even when the inventory changed or
+		// the reader returned its last page after cancellation.
+		if err := pollCtx.Err(); err != nil {
+			return result, err
 		}
-		if page.Total > 0 && len(result.Observations) >= page.Total {
-			break
+		if pageIdx > 0 && page.Total != previousTotal {
+			return result, fmt.Errorf("bifrost: inventory total changed from %d to %d on page %d", previousTotal, page.Total, pageIdx)
+		}
+		count := len(result.Observations)
+		if count == page.Total {
+			result.Complete, result.Partial = true, false
+			return result, nil
+		}
+		if count > page.Total || len(page.Data) < cfg.pageSize {
+			return result, fmt.Errorf("bifrost: got %d distinct nodes for reported total %d at page %d", count, page.Total, pageIdx)
 		}
 	}
-	result.Complete = true
-	return result, nil
 }
 
 // ReconcileResult is the outcome of reconciling a poll against the keys

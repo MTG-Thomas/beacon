@@ -327,8 +327,8 @@ func decodeNodesPage(body []byte, wantPage, wantSize int) (northbound.Page, erro
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var root any
-	if err := dec.Decode(&root); err != nil {
-		return p, &MappingError{Field: "data", Detail: "response is not a JSON paging object"}
+	if err := dec.Decode(&root); err != nil || northbound.CheckPageFields(body) != nil {
+		return p, &MappingError{Field: "data", Detail: "invalid paging object or repeated inventory field"}
 	}
 	obj, ok := root.(map[string]any)
 	if !ok {
@@ -357,6 +357,15 @@ func decodeNodesPage(body []byte, wantPage, wantSize int) (northbound.Page, erro
 	p.Data = []inventory.Node{}
 
 	rawData, hasData := obj["data"]
+	if !hasData {
+		// The typed reader matches field names case-insensitively. Don't
+		// mistake an array it would read for an omitted, empty inventory.
+		for name := range obj {
+			if strings.EqualFold(name, "data") {
+				return p, &MappingError{Field: "data", Detail: "expected lowercase data field"}
+			}
+		}
+	}
 	if !hasData || rawData == nil {
 		// An empty inventory may omit data entirely; a non-empty
 		// total without data is a shape the rewrite never emits.

@@ -95,6 +95,36 @@ type Page struct {
 	Data  []inventory.Node `json:"data"`
 }
 
+// encoding/json calls UnmarshalJSON for every occurrence of a field,
+// including null. A later occurrence must never replace earlier evidence.
+type pageField struct {
+	seen bool
+	into any
+}
+
+func (f *pageField) UnmarshalJSON(raw []byte) error {
+	if f.seen {
+		return errors.New("northbound: repeated inventory field")
+	}
+	f.seen = true
+	if f.into != nil {
+		return json.Unmarshal(raw, f.into)
+	}
+	return nil
+}
+
+// CheckPageFields checks the fields that establish inventory coverage for
+// both readers. Each row gets its own node-id check, so repeated rows are
+// still allowed. Extra vendor fields are left to the reader.
+func CheckPageFields(body []byte) error {
+	var page struct{ Page, Size, Total, Data pageField }
+	var rows []struct {
+		ID pageField `json:"node-id"`
+	}
+	page.Data.into = &rows
+	return json.Unmarshal(body, &page)
+}
+
 // ListNodes fetches a single zero-based page. size is clamped to
 // 1..MaxPageSize.
 func (r *Reader) ListNodes(ctx context.Context, page, size int) (Page, error) {
@@ -156,8 +186,10 @@ func (r *Reader) ListNodes(ctx context.Context, page, size int) (Page, error) {
 	if len(body) > MaxBodyBytes {
 		return p, errors.New("northbound: response too large")
 	}
-	if err := json.Unmarshal(body, &p); err != nil {
-		return p, errors.New("northbound: invalid nodes payload")
+	// Missing or null counters must not decode as a complete empty page zero.
+	p.Page, p.Total = -1, -1
+	if err := json.Unmarshal(body, &p); err != nil || p.Page < 0 || p.Total < 0 || CheckPageFields(body) != nil {
+		return Page{}, errors.New("northbound: invalid nodes payload")
 	}
 	return p, nil
 }

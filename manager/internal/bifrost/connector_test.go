@@ -3,8 +3,10 @@ package bifrost
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -201,6 +203,145 @@ func TestPollDeduplicatesAcrossPages(t *testing.T) {
 	// First occurrence wins.
 	if res.Observations[1].BeaconNodeID != "node-002" || res.Observations[1].Name != "node-002-name" {
 		t.Fatalf("node-002 observation = %+v, want first occurrence", res.Observations[1])
+	}
+}
+
+type pageHistory []northbound.Page
+
+func (pages pageHistory) ListNodes(_ context.Context, page, _ int) (northbound.Page, error) {
+	if page >= len(pages) {
+		return northbound.Page{}, errors.New("unexpected extra page")
+	}
+	return pages[page], nil
+}
+
+func TestReconcileInventoryHistories(t *testing.T) {
+	// The source has a, b and c. Only d actually disappeared. Replay every
+	// ordering, including duplicates and a missing last row. Judge coverage
+	// against the source identities, independently of the poll's counters.
+	source := []string{"a", "b", "c"}
+	var known []InventoryKey
+	for _, id := range []string{"a", "b", "c", "d"} {
+		known = append(known, InventoryKey{"inst", "org", id})
+	}
+	check := func(t *testing.T, first, second, last string) {
+		pages := pageHistory{
+			pageOf(0, 2, 3, fullNode(first), fullNode(second)),
+			pageOf(1, 2, 3),
+		}
+		if last != "" {
+			pages[1].Data = append(pages[1].Data, fullNode(last))
+		}
+		var want []InventoryKey
+		for i, id := range source {
+			if id == first || id == second || id == last {
+				want = append(want, known[i])
+			}
+		}
+		c := NewConnector(pages, "inst", "bifrost", "org")
+		c.PageSize = 2
+		got, err := c.Reconcile(t.Context(), known)
+		if len(got.Present) != len(want) || got.PagesFetched != 2 {
+			t.Fatalf("received %v in %d pages, want %v in two pages", got.Present, got.PagesFetched, want)
+		}
+		for _, key := range want {
+			if !slices.Contains(got.Present, key) {
+				t.Fatalf("missing %v from %v", key, got.Present)
+			}
+		}
+		if len(want) < len(source) {
+			assertPartialPoll(t, got, err)
+		} else if err != nil || !got.CanReconcileAbsence() || !slices.Equal(got.Absent, known[3:]) {
+			t.Fatalf("full inventory: absent=%v err=%v, want only d", got.Absent, err)
+		}
+	}
+	for _, first := range source {
+		for _, second := range source {
+			for _, last := range []string{"a", "b", "c", ""} {
+				t.Run(first+second+"-"+last, func(t *testing.T) {
+					check(t, first, second, last)
+				})
+			}
+		}
+	}
+}
+
+func assertPartialPoll(t *testing.T, got ReconcileResult, err error) {
+	t.Helper()
+	if err == nil || !got.Partial || got.Complete || got.CheckpointAdvance || got.CanReconcileAbsence() || got.Absent != nil {
+		t.Fatalf("incomplete inventory: complete=%v partial=%v advance=%v absent=%v err=%v",
+			got.Complete, got.Partial, got.CheckpointAdvance, got.Absent, err)
+	}
+}
+
+func TestReconcileInconsistentPages(t *testing.T) {
+	a, b, c, d := fullNode("a"), fullNode("b"), fullNode("c"), fullNode("d")
+	for name, pages := range map[string]pageHistory{
+		"short first page": {pageOf(0, 2, 3, a)},
+		"empty first page": {pageOf(0, 2, 3)},
+		"over total":       {pageOf(0, 2, 1, a, b)},
+		"zero with data":   {pageOf(0, 2, 0, a)},
+		"zero size":        {pageOf(0, 0, 1, a)},
+		"oversize":         {pageOf(0, 3, 3, a, b, c)},
+		"invalid identity": {pageOf(0, 2, 1, fullNode(strings.Repeat("n", 129)))},
+		"shrinking":        {pageOf(0, 2, 4, a, b), pageOf(1, 2, 3, c)},
+		"growing":          {pageOf(0, 2, 3, a, b), pageOf(1, 2, 4, c, d)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn := NewConnector(pages, "inst", "bifrost", "org")
+			conn.PageSize = 2
+			got, err := conn.Reconcile(t.Context(), []InventoryKey{{"inst", "org", "unseen"}})
+			assertPartialPoll(t, got, err)
+			if got.PagesFetched != len(pages) || got.Total != pages[len(pages)-1].Total {
+				t.Fatalf("lost paging evidence: pages=%d total=%d", got.PagesFetched, got.Total)
+			}
+		})
+	}
+}
+
+type latePage struct{ cancel context.CancelFunc }
+
+func (p latePage) ListNodes(context.Context, int, int) (northbound.Page, error) {
+	p.cancel() // The reader finishes decoding after the caller has stopped waiting.
+	return pageOf(0, 50, 1, fullNode("a")), nil
+}
+
+func TestReconcileLateFinalPage(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c := NewConnector(latePage{cancel}, "inst", "bifrost", "org")
+	got, err := c.Reconcile(ctx, []InventoryKey{{"inst", "org", "unseen"}})
+	assertPartialPoll(t, got, err)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("lost cancellation: %v", err)
+	}
+}
+
+func TestReconcileMalformedInventory(t *testing.T) {
+	for name, body := range map[string]string{
+		"no page":       `{"size":2,"total":0,"data":[]}`,
+		"null total":    `{"page":0,"size":2,"total":null,"data":[]}`,
+		"missing total": `{"page":0,"size":2,"data":[]}`,
+		"unidentified":  `{"page":0,"size":2,"total":0,"data":[{}]}`,
+		"two responses": `{"page":0,"total":0,"data":[]} {"page":0,"total":1,"data":[{"node-id":"a"}]}`,
+		"two totals":    `{"page":0,"size":2,"total":3,"total":0,"data":[]}`,
+		"two arrays":    `{"page":0,"size":2,"total":0,"data":[{"node-id":"a"}],"data":[]}`,
+		"misnamed data": `{"page":0,"size":2,"total":0,"Data":[{"node-id":"a"}]}`,
+		"two node ids":  `{"page":0,"size":2,"total":1,"data":[{"node-id":"a","node-id":"b"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ts := legacyServer(t, []string{body}, -1, nil)
+			for name, reader := range map[string]PageReader{
+				"typed": newTestReader(ts.URL),
+				"dual":  testRunConfig(ts.URL).dualReader(),
+			} {
+				t.Run(name, func(t *testing.T) {
+					c := NewConnector(reader, "inst", "bifrost", "org")
+					got, err := c.Reconcile(t.Context(), []InventoryKey{{"inst", "org", "a"}})
+					assertPartialPoll(t, got, err)
+				})
+			}
+		})
 	}
 }
 
