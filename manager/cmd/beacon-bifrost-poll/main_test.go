@@ -258,3 +258,21 @@ func TestRunPartialPrintsSummaryButFails(t *testing.T) {
 	}
 	assertNoLeak(t, capRec, stdout.String(), stderr.String(), err.Error())
 }
+
+func TestRunDuplicateHidesMissingNode(t *testing.T) {
+	pages := twoPageInventory()
+	// Both requests succeed and the raw row count matches total, but the
+	// second page repeats node-002 instead of delivering node-003.
+	pages[1] = `{"page":1,"size":2,"total":3,"data":[{"node-id":"node-002"}]}`
+	ts := fakeNodes(t, pages, -1, &fakeCapture{})
+	var stdout, stderr bytes.Buffer
+	err := run(baseArgs(ts, "--json", "--secret-file", writeSecretFile(t)), &stdout, &stderr)
+	var out jsonOutput
+	if jerr := json.Unmarshal(stdout.Bytes(), &out); jerr != nil {
+		t.Fatal(jerr)
+	}
+	if err == nil || out.Summary.Complete || out.Summary.Pages != 2 || out.Summary.Nodes != 2 ||
+		out.Summary.DuplicateIDsDropped != 1 || len(out.Observations) != 2 {
+		t.Fatalf("summary=%+v err=%v, want partial output and a failing exit", out.Summary, err)
+	}
+}

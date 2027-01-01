@@ -327,8 +327,8 @@ func decodeNodesPage(body []byte, wantPage, wantSize int) (northbound.Page, erro
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var root any
-	if err := dec.Decode(&root); err != nil {
-		return p, &MappingError{Field: "data", Detail: "response is not a JSON paging object"}
+	if err := dec.Decode(&root); err != nil || northbound.CheckPageFields(body) != nil {
+		return p, &MappingError{Field: "data", Detail: "invalid paging object or repeated inventory field"}
 	}
 	obj, ok := root.(map[string]any)
 	if !ok {
@@ -344,6 +344,15 @@ func decodeNodesPage(body []byte, wantPage, wantSize int) (northbound.Page, erro
 	}
 	if total < 0 {
 		return p, &MappingError{Field: "total", Detail: "negative total"}
+	}
+	// The typed reader matches field names case-insensitively. Never
+	// apply defaults over an optional field it would have read.
+	for name := range obj {
+		for _, field := range []string{"size", "data"} {
+			if name != field && strings.EqualFold(name, field) {
+				return p, &MappingError{Field: field, Detail: "expected lowercase field name"}
+			}
+		}
 	}
 	size := int64(wantSize)
 	if sz, present, err := intField(obj, "size", false); err != nil {
